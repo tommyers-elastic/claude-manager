@@ -1,0 +1,225 @@
+// Contract between the server and the browser. Plain data only: everything here
+// is JSON-serialisable and travels over /api and the SSE stream.
+
+export type LiveStatus = 'busy' | 'waiting' | 'idle'
+export type BgState = 'working' | 'blocked' | 'done' | 'failed' | 'stopped'
+
+/** One badge per row; first match wins (see docs/spec.md, "Derived status"). */
+export type DerivedStatus =
+  | 'needs_you' // live, waiting
+  | 'working' // live, busy
+  | 'idle' // live, idle (open)
+  | 'failed' // background, no process, failed
+  | 'stopped' // background, no process, stopped
+  | 'recent' // closed, within the staleness threshold
+  | 'stale' // closed, older than the threshold
+
+export interface TokenTotals {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite5m: number
+  cacheWrite1h: number
+  requests: number
+  webSearches: number
+}
+
+export type CostSource =
+  | 'reported' // Claude Code's own cost-state, written at session exit, still current
+  | 'estimated' // tokens x rates (learned from cost-state history, or seeded)
+  | 'partial' // some models had no known rate: total is a lower bound
+  | 'unknown'
+
+export interface Cost {
+  usd: number | null
+  source: CostSource
+  /** Models whose tokens could not be priced. */
+  unpricedModels?: string[]
+}
+
+export interface Compaction {
+  at: string // ISO timestamp
+  trigger: 'auto' | 'manual' | 'unknown'
+  preTokens: number | null
+  postTokens: number | null
+}
+
+export type SubagentStatus = 'running' | 'probably_running' | 'done' | 'stopped' | 'unknown'
+
+export interface Subagent {
+  agentId: string
+  agentType: string | null
+  description: string | null
+  model: string | null
+  status: SubagentStatus
+  startedAt: string | null
+  lastActivityAt: string | null
+  lastTool: string | null
+  tokens: TokenTotals
+}
+
+export interface SubagentCounts {
+  running: number // includes probably_running
+  done: number
+  failed: number // stopped by user or abandoned
+}
+
+export interface Context {
+  /** input + cache read + cache write of the latest main-thread request. */
+  tokens: number | null
+  /** Effective limit used for pct, and where it came from. */
+  limit: number | null
+  limitSource: 'calibrated' | 'assumed' | null
+  pct: number | null
+  compactions: number
+  lastCompactedAt: string | null
+}
+
+export interface PrLink {
+  number: number
+  url: string
+  repository: string
+}
+
+/** A row in the list. Kept small: the drawer fetches SessionDetail on demand. */
+export interface SessionRow {
+  sessionId: string
+  configRoot: string
+  projectDir: string
+  transcriptPath: string
+  cwd: string | null
+  cwdExists: boolean | null
+  repoName: string | null
+  gitBranch: string | null
+  pr: PrLink | null
+
+  label: string // name, else title, else first prompt, else session id
+  labelSource: 'custom' | 'agent' | 'ai' | 'prompt' | 'live' | 'id'
+  firstPrompt: string | null
+  summary: string | null
+
+  status: DerivedStatus
+  liveStatus: LiveStatus | null
+  waitingFor: string | null
+  bgState: BgState | null
+  bgId: string | null
+  kind: 'interactive' | 'background' | null
+  pid: number | null
+  liveName: string | null
+  statusSource: 'hooks' | 'polling' | 'transcript'
+
+  startedAt: string | null
+  lastActivityAt: string | null
+
+  messageCount: number
+  toolCallCount: number
+  transcriptBytes: number
+
+  model: string | null
+  models: string[]
+  tokens: TokenTotals // main thread + subagents
+  cost: Cost
+  context: Context
+  subagents: SubagentCounts
+  isCoordinator: boolean
+
+  permissionMode: string | null
+  version: string | null
+  continuedIn: string | null
+
+  // App-owned metadata (never written to Claude's files)
+  pinned: boolean
+  archived: boolean
+  userLabel: string | null
+  notes: string | null
+}
+
+export interface PeekMessage {
+  uuid: string | null
+  role: 'user' | 'assistant' | 'tool' | 'system'
+  at: string | null
+  text: string
+  toolName?: string
+}
+
+export interface SessionDetail {
+  row: SessionRow
+  tokensByModel: Record<string, TokenTotals & { usd: number | null }>
+  compactions: Compaction[]
+  /** [isoTimestamp, contextTokens] samples, oldest first. */
+  contextSeries: [string, number][]
+  subagents: Subagent[]
+  filesTouched: string[]
+  lastTool: { name: string; summary: string; at: string } | null
+  recent: PeekMessage[]
+  resumeCommand: string
+  tty: string | null
+  hookEvents: { event: string; at: string; detail?: string }[]
+}
+
+export interface DaemonHealth {
+  running: boolean
+  detail: string
+  checkedAt: string
+}
+
+export interface AppConfig {
+  staleDays: number | null // null = never hide
+  pollMs: number
+  terminal: 'iterm' | 'terminal' | 'copy'
+  contextWarnPct: number
+  contextDangerPct: number
+  /** Used for pct until a model has been seen auto-compacting. */
+  assumedContextLimit: number
+  notifyNeedsYou: boolean
+  notifyContext: boolean
+  notifySound: boolean
+  /** $/MTok seeds, only used for models with no cost-state history. */
+  seedPrices: Record<string, { input: number; output: number; cacheRead: number }>
+  searchToolOutput: boolean
+  excludeDirs: string[]
+}
+
+export interface Meta {
+  version: number
+  config: AppConfig
+  daemon: DaemonHealth | null
+  retentionDays: number
+  oldestTranscriptAt: string | null
+  indexing: { done: number; total: number } | null
+  hooksInstalled: boolean
+  claudeVersion: string | null
+  tokensToday: number
+}
+
+export interface Snapshot {
+  version: number
+  sessions: SessionRow[]
+  meta: Meta
+}
+
+/** SSE messages. `version` is monotonic; reconnect with ?since=<version>. */
+export type ServerEvent =
+  | { type: 'snapshot'; snapshot: Snapshot }
+  | { type: 'upsert'; version: number; rows: SessionRow[] }
+  | { type: 'remove'; version: number; sessionIds: string[] }
+  | { type: 'meta'; version: number; meta: Meta }
+  | { type: 'notify'; kind: 'needs_you' | 'context'; sessionId: string; title: string; body: string }
+
+export interface SearchHit {
+  sessionId: string
+  label: string
+  cwd: string | null
+  hits: number
+  best: { role: string; at: string | null; snippet: string; uuid: string | null }
+}
+
+export type LaunchAction = 'resume' | 'fork' | 'attach' | 'focus'
+
+export interface LaunchResult {
+  ok: boolean
+  /** What happened, or why not. Shown to the user verbatim. */
+  message: string
+  /** Always present: the command the user can run themselves. */
+  command: string
+}

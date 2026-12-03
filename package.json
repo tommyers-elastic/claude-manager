@@ -1,0 +1,26 @@
+{
+  "name": "claude-manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local dashboard of every Claude Code session on this machine",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/main.ts",
+    "dev": "node --disable-warning=ExperimentalWarning --watch-path=server --watch-path=shared server/main.ts --dev",
+    "dev:client": "vite --config client/vite.config.ts",
+    "build": "vite build --config client/vite.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p client/tsconfig.json --noEmit",
+    "test": "node --disable-warning=ExperimentalWarning --test server/*.test.ts"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "@preact/signals": "^2.11.4",
+    "@types/node": "^22.20.7",
+    "preact": "^11.2.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1"
+  }
+}
