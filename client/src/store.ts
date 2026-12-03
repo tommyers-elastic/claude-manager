@@ -1,0 +1,422 @@
+import { batch, computed, effect, signal } from '@preact/signals'
+import type { DerivedStatus, Meta, ServerEvent, SessionRow, Snapshot } from '../../shared/types.ts'
+import { api } from './api.ts'
+import { STATUS_ORDER, guessHome } from './format.ts'
+
+// ---------------------------------------------------------------------------
+// Server state
+
+export const rows = signal<Map<string, SessionRow>>(new Map())
+export const meta = signal<Meta | null>(null)
+export const connection = signal<'connecting' | 'live' | 'offline' | 'unauthorised'>('connecting')
+let version = 0
+
+export const home = computed(() => guessHome([...rows.value.values()]))
+
+function applySnapshot(s: Snapshot) {
+  batch(() => {
+    rows.value = new Map(s.sessions.map((r) => [r.sessionId, r]))
+    meta.value = s.meta
+    version = s.version
+  })
+}
+
+/** Lets components react to a specific row changing (drawer refetch). */
+export const rowChanged = signal<{ id: string; n: number }>({ id: '', n: 0 })
+let changeCounter = 0
+
+export function upsertRows(list: SessionRow[]) {
+  const next = new Map(rows.value)
+  for (const r of list) next.set(r.sessionId, r)
+  rows.value = next
+  for (const r of list) rowChanged.value = { id: r.sessionId, n: ++changeCounter }
+}
+
+function applyEvent(ev: ServerEvent) {
+  switch (ev.type) {
+    case 'snapshot':
+      applySnapshot(ev.snapshot)
+      break
+    case 'upsert':
+      upsertRows(ev.rows)
+      version = Math.max(version, ev.version)
+      break
+    case 'remove': {
+      const next = new Map(rows.value)
+      for (const id of ev.sessionIds) next.delete(id)
+      rows.value = next
+      version = Math.max(version, ev.version)
+      break
+    }
+    case 'meta':
+      meta.value = ev.meta
+      version = Math.max(version, ev.version)
+      break
+    case 'notify':
+      notify(ev.title, ev.body, ev.sessionId)
+      break
+  }
+}
+
+let es: EventSource | null = null
+let retry = 0
+
+export function connect() {
+  es?.close()
+  connection.value = connection.value === 'live' ? 'connecting' : connection.value
+  es = new EventSource(`/api/events?since=${version}`, { withCredentials: true })
+  es.onopen = () => {
+    retry = 0
+    connection.value = 'live'
+  }
+  es.onmessage = (m) => {
+    try {
+      applyEvent(JSON.parse(m.data) as ServerEvent)
+    } catch (err) {
+      console.error('bad event', err)
+    }
+  }
+  es.onerror = () => {
+    // Reconnect ourselves so the URL carries the latest version.
+    es?.close()
+    es = null
+    connection.value = 'offline'
+    const delay = Math.min(15000, 500 * 2 ** retry++)
+    setTimeout(async () => {
+      // Distinguish "server down" from "cookie missing" for a useful message.
+      try {
+        applySnapshot(await api.snapshot())
+      } catch (err) {
+        const status = (err as { status?: number }).status
+        if (status === 401 || status === 403) {
+          connection.value = 'unauthorised'
+          return
+        }
+        // Server unreachable: keep retrying.
+      }
+      connect()
+    }, delay)
+  }
+}
+
+export async function loadInitial() {
+  try {
+    applySnapshot(await api.snapshot())
+  } catch (err) {
+    if ((err as { status?: number }).status === 401 || (err as { status?: number }).status === 403) {
+      connection.value = 'unauthorised'
+      return
+    }
+  }
+  connect()
+}
+
+// ---------------------------------------------------------------------------
+// Notifications
+
+export const notifyPermission = signal<NotificationPermission | 'unsupported'>(
+  typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
+)
+
+export async function requestNotifyPermission() {
+  if (typeof Notification === 'undefined') return
+  notifyPermission.value = await Notification.requestPermission()
+}
+
+let audio: AudioContext | null = null
+function beep() {
+  try {
+    audio ??= new AudioContext()
+    const o = audio.createOscillator()
+    const g = audio.createGain()
+    o.frequency.value = 880
+    g.gain.setValueAtTime(0.0001, audio.currentTime)
+    g.gain.exponentialRampToValueAtTime(0.08, audio.currentTime + 0.01)
+    g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.18)
+    o.connect(g).connect(audio.destination)
+    o.start()
+    o.stop(audio.currentTime + 0.2)
+  } catch {
+    // Audio may be blocked until a user gesture; that's fine.
+  }
+}
+
+function notify(title: string, body: string, sessionId: string) {
+  if (meta.value?.config.notifySound) beep()
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+  const n = new Notification(title, { body, tag: sessionId })
+  n.onclick = () => {
+    window.focus()
+    selectedId.value = sessionId
+    drawerId.value = sessionId
+  }
+}
+
+// ---------------------------------------------------------------------------
+// UI state
+
+function persisted<T>(key: string, initial: T) {
+  let start = initial
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw != null) start = JSON.parse(raw) as T
+  } catch {
+    // Ignore corrupt local settings.
+  }
+  const s = signal<T>(start)
+  effect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(s.value))
+    } catch {
+      // Storage full or disabled.
+    }
+  })
+  return s
+}
+
+export const now = signal(Date.now())
+setInterval(() => (now.value = Date.now()), 10_000)
+
+export const selectedId = signal<string | null>(null)
+export const drawerId = signal<string | null>(null)
+export const showStale = signal(false)
+export const showArchived = persisted('cm.showArchived', false)
+export const groupBy = persisted<'status' | 'repo'>('cm.groupBy', 'status')
+export const filterText = signal('')
+export const statusFilter = persisted<DerivedStatus[]>('cm.statusFilter', [])
+export const kindFilter = persisted<'' | 'interactive' | 'background'>('cm.kindFilter', '')
+export const modelFilter = persisted<string>('cm.modelFilter', '')
+export const dirFilter = persisted<string>('cm.dirFilter', '')
+export type SortKey = 'activity' | 'age' | 'tokens' | 'cost' | 'size' | 'context' | 'label'
+export const sort = persisted<{ key: SortKey; dir: 1 | -1 } | null>('cm.sort', null)
+export const searchResults = signal<import('../../shared/types.ts').SearchHit[] | null>(null)
+export const searchError = signal<string | null>(null)
+export const searching = signal(false)
+export const toast = signal<{ text: string; command?: string; n: number } | null>(null)
+
+let toastN = 0
+export function showToast(text: string, command?: string) {
+  const n = ++toastN
+  toast.value = { text, command, n }
+  setTimeout(() => {
+    if (toast.value?.n === n) toast.value = null
+  }, command ? 12000 : 4000)
+}
+
+export const COLUMN_IDS = [
+  'status',
+  'label',
+  'dir',
+  'branch',
+  'activity',
+  'age',
+  'tokens',
+  'cost',
+  'size',
+  'kind',
+  'model',
+  'subagents',
+  'context',
+] as const
+export type ColumnId = (typeof COLUMN_IDS)[number]
+export const hiddenColumns = persisted<ColumnId[]>('cm.hiddenColumns', ['age', 'size', 'kind'])
+
+// ---------------------------------------------------------------------------
+// Derived lists
+
+const isLive = (r: SessionRow) => r.liveStatus != null || r.bgState === 'working' || r.bgState === 'blocked'
+
+function matchesText(r: SessionRow, q: string): boolean {
+  if (!q) return true
+  const hay = [r.userLabel, r.label, r.summary, r.firstPrompt, r.cwd, r.gitBranch, r.sessionId, r.liveName]
+    .filter(Boolean)
+    .join('\n')
+    .toLowerCase()
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((w) => hay.includes(w))
+}
+
+/** Rows that pass filters, before the stale/archived visibility rules. */
+export const filtered = computed(() => {
+  const q = filterText.value.trim()
+  const sf = statusFilter.value
+  const kf = kindFilter.value
+  const mf = modelFilter.value
+  const df = dirFilter.value
+  const out: SessionRow[] = []
+  for (const r of rows.value.values()) {
+    if (sf.length && !sf.includes(r.status)) continue
+    if (kf && r.kind !== kf && !(kf === 'interactive' && r.kind == null)) continue
+    if (mf && !r.models.includes(mf)) continue
+    if (df && (r.repoName ?? r.cwd) !== df) continue
+    if (!matchesText(r, q)) continue
+    out.push(r)
+  }
+  return out
+})
+
+const isHiddenArchived = (r: SessionRow) => r.archived && !isLive(r) && !showArchived.value
+const isHiddenStale = (r: SessionRow) => r.status === 'stale' && !r.pinned && !showStale.value
+
+export const staleHiddenCount = computed(
+  () => filtered.value.filter((r) => !isHiddenArchived(r) && r.status === 'stale' && !r.pinned).length,
+)
+export const archivedCount = computed(() => [...rows.value.values()].filter((r) => r.archived && !isLive(r)).length)
+
+const ts = (s: string | null) => (s ? Date.parse(s) || 0 : 0)
+
+function byActivity(a: SessionRow, b: SessionRow) {
+  return ts(b.lastActivityAt) - ts(a.lastActivityAt)
+}
+
+function sortValue(r: SessionRow, key: SortKey): number | string {
+  switch (key) {
+    case 'activity':
+      return ts(r.lastActivityAt)
+    case 'age':
+      return ts(r.startedAt)
+    case 'tokens':
+      return r.tokens.input + r.tokens.output + r.tokens.cacheRead + r.tokens.cacheWrite5m + r.tokens.cacheWrite1h
+    case 'cost':
+      return r.cost.usd ?? -1
+    case 'size':
+      return r.transcriptBytes
+    case 'context':
+      return r.context.pct ?? (r.context.tokens != null ? r.context.tokens / 1e9 : -1)
+    case 'label':
+      return (r.userLabel ?? r.label).toLowerCase()
+  }
+}
+
+export interface Section {
+  key: string
+  title: string
+  status?: DerivedStatus
+  ids: string[]
+}
+
+/** The order the list *should* have right now. */
+export const liveSections = computed<Section[]>(() => {
+  const visible = filtered.value.filter((r) => !isHiddenArchived(r) && !isHiddenStale(r))
+  const s = sort.value
+  if (s) {
+    const sorted = [...visible].sort((a, b) => {
+      const va = sortValue(a, s.key)
+      const vb = sortValue(b, s.key)
+      return (va < vb ? -1 : va > vb ? 1 : 0) * s.dir
+    })
+    return [{ key: 'sorted', title: '', ids: sorted.map((r) => r.sessionId) }]
+  }
+  const pinFirst = (a: SessionRow, b: SessionRow) => Number(b.pinned) - Number(a.pinned) || byActivity(a, b)
+  if (groupBy.value === 'repo') {
+    const groups = new Map<string, SessionRow[]>()
+    for (const r of visible) {
+      const k = r.repoName ?? r.cwd ?? '(unknown directory)'
+      let g = groups.get(k)
+      if (!g) groups.set(k, (g = []))
+      g.push(r)
+    }
+    const rank = (r: SessionRow) => STATUS_ORDER.indexOf(r.status)
+    return [...groups.entries()]
+      .map(([k, list]) => {
+        list.sort((a, b) => Number(b.pinned) - Number(a.pinned) || rank(a) - rank(b) || byActivity(a, b))
+        return { key: 'repo:' + k, title: k, ids: list.map((r) => r.sessionId), top: Math.max(...list.map((r) => ts(r.lastActivityAt))) }
+      })
+      .sort((a, b) => b.top - a.top)
+      .map(({ top: _top, ...s }) => s)
+  }
+  const out: Section[] = []
+  for (const st of STATUS_ORDER) {
+    const list = visible.filter((r) => r.status === st).sort(pinFirst)
+    if (list.length) out.push({ key: st, title: st, status: st, ids: list.map((r) => r.sessionId) })
+  }
+  return out
+})
+
+// Order freezing: while the pointer is over the table, keep row positions and
+// count pending changes. User-driven changes (filters, sort, toggles) apply at once.
+export const pointerOverTable = signal(false)
+export const shownSections = signal<Section[]>([])
+const userInputsKey = computed(() =>
+  JSON.stringify([
+    filterText.value,
+    statusFilter.value,
+    kindFilter.value,
+    modelFilter.value,
+    dirFilter.value,
+    sort.value,
+    groupBy.value,
+    showStale.value,
+    showArchived.value,
+  ]),
+)
+let appliedInputsKey = ''
+
+const flat = (s: Section[]) => s.flatMap((x) => x.ids)
+
+effect(() => {
+  const live = liveSections.value
+  const key = userInputsKey.value
+  if (!pointerOverTable.value || key !== appliedInputsKey || shownSections.peek().length === 0) {
+    appliedInputsKey = key
+    shownSections.value = live
+  }
+})
+
+export const pendingUpdates = computed(() => {
+  const a = flat(shownSections.value)
+  const b = flat(liveSections.value)
+  if (a.length === b.length && a.every((id, i) => id === b[i])) return 0
+  const pos = new Map(a.map((id, i) => [id, i]))
+  let n = 0
+  b.forEach((id, i) => {
+    if (pos.get(id) !== i) n++
+  })
+  for (const id of a) if (!b.includes(id)) n++
+  return Math.max(1, n)
+})
+
+export function applyPendingOrder() {
+  appliedInputsKey = userInputsKey.value
+  shownSections.value = liveSections.value
+}
+
+/** Visible row ids in display order, for keyboard navigation. */
+export const visibleIds = computed(() => flat(shownSections.value).filter((id) => rows.value.has(id)))
+
+export const statusCounts = computed(() => {
+  const c: Partial<Record<DerivedStatus, number>> = {}
+  for (const r of rows.value.values()) {
+    if (r.archived && !isLive(r)) continue
+    c[r.status] = (c[r.status] ?? 0) + 1
+  }
+  return c
+})
+
+export const allModels = computed(() => {
+  const m = new Map<string, number>()
+  for (const r of rows.value.values()) for (const x of r.models) m.set(x, (m.get(x) ?? 0) + 1)
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)
+})
+
+/** The model most sessions use: rows on another model get a marker. */
+export const usualModel = computed(() => {
+  const m = new Map<string, number>()
+  for (const r of rows.value.values()) if (r.model) m.set(r.model, (m.get(r.model) ?? 0) + 1)
+  let best: string | null = null
+  let n = 0
+  for (const [k, v] of m) if (v > n) [best, n] = [k, v]
+  return best
+})
+
+export const allDirs = computed(() => {
+  const m = new Map<string, number>()
+  for (const r of rows.value.values()) {
+    const k = r.repoName ?? r.cwd
+    if (k) m.set(k, (m.get(k) ?? 0) + 1)
+  }
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)
+})
