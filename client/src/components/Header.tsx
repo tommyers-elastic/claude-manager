@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import type { AppConfig, DerivedStatus } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { STATUS_LABEL, STATUS_ORDER, compact, shortModel } from '../format.ts'
@@ -230,6 +230,25 @@ function Chip<T extends string>({
 
 export function Header() {
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const anchor = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!settingsOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (anchor.current && !anchor.current.contains(e.target as Node)) setSettingsOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setSettingsOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [settingsOpen])
   const m = meta.value
   const counts = statusCounts.value
   const conn = connection.value
@@ -284,7 +303,7 @@ export function Header() {
         <span class={`health ${conn === 'live' ? 'ok' : 'bad'}`} title={`Connection: ${conn}`}>
           <span class="dot" aria-hidden="true" /> {conn === 'live' ? 'live' : conn}
         </span>
-        <div class="popover-anchor">
+        <div class="popover-anchor" ref={anchor}>
           <button class="btn" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)}>
             Settings
           </button>
@@ -304,7 +323,7 @@ export function Header() {
             id="search"
             class="input"
             type="search"
-            placeholder="Filter sessions   ·   Enter searches transcripts   ·   dir: branch: model: after:"
+            placeholder="Filter sessions (/)  ·  Enter searches transcripts"
             aria-label="Filter sessions; press Enter to search transcripts"
             value={filterText.value}
             onInput={(e) => {

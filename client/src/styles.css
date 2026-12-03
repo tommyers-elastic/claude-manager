@@ -442,9 +442,10 @@ tr.row.archived .label-text {
   text-decoration: line-through;
   text-decoration-color: var(--fg-3);
 }
-.col-label {
-  width: 40%;
-  max-width: 0; /* lets the cell shrink and ellipsise */
+.sessions td.col-label {
+  width: 100%; /* soaks up spare width; other columns size to content */
+  max-width: 0;
+  min-width: 180px;
 }
 .label {
   display: flex;
@@ -479,8 +480,8 @@ tr.row.archived .label-text {
   font-size: 12px;
   color: var(--amber);
 }
-.col-dir {
-  max-width: 280px;
+.sessions td.col-dir {
+  max-width: 260px;
 }
 .dir {
   display: flex;
@@ -489,18 +490,27 @@ tr.row.archived .label-text {
   min-width: 0;
 }
 .dir-path {
+  display: flex;
+  min-width: 0;
+}
+.dir-head {
   overflow: hidden;
   text-overflow: ellipsis;
-  direction: rtl; /* ellipsise from the left, keep the repo visible */
-  text-align: left;
+  white-space: nowrap;
+  min-width: 1.5em;
+  flex: 0 1 auto;
 }
-.dir-path > * {
-  direction: ltr;
-  unicode-bidi: isolate;
-}
-.dir-path strong {
+.dir-repo {
   font-weight: 600;
   color: var(--fg);
+  flex: none;
+}
+.dir-tail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 1.5em;
+  flex: 0 1 auto;
 }
 .dir-path.gone {
   text-decoration: line-through;
@@ -512,8 +522,8 @@ tr.row:hover .copy,
 .copy:focus-visible {
   visibility: visible;
 }
-.col-branch {
-  max-width: 200px;
+.sessions td.col-branch {
+  max-width: 180px;
 }
 .branch {
   display: flex;
@@ -653,6 +663,12 @@ tr.row:hover .copy,
   align-items: center;
   gap: 6px;
   margin: 8px 0 4px;
+}
+.actions .sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line-2);
+  margin: 0 2px;
 }
 .resume-size {
   font-size: 12px;

@@ -57,18 +57,18 @@ function DirCell({ r }: { r: SessionRow }) {
   if (!r.cwd) return <span class="muted">—</span>
   const p = shortPath(r.cwd, home.value)
   const repo = r.repoName
-  let body: JSX.Element | string = p
-  if (repo) {
-    const i = p.lastIndexOf(repo)
-    if (i >= 0) {
-      body = (
-        <>
-          <span class="muted">{p.slice(0, i)}</span>
-          <strong>{repo}</strong>
-          <span class="muted">{p.slice(i + repo.length)}</span>
-        </>
-      )
-    }
+  // Keep the repo name whole; let the parent path (and any subpath) ellipsise.
+  let body: JSX.Element = <span class="dir-head">{p}</span>
+  const i = repo ? p.lastIndexOf('/' + repo) : -1
+  if (repo && i >= 0) {
+    const tail = p.slice(i + 1 + repo.length)
+    body = (
+      <>
+        <span class="dir-head muted">{p.slice(0, i + 1)}</span>
+        <strong class="dir-repo">{repo}</strong>
+        {tail && <span class="dir-tail muted">{tail}</span>}
+      </>
+    )
   }
   return (
     <span class="dir" title={r.cwd + (r.cwdExists === false ? '\n(directory no longer exists)' : '')}>

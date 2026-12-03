@@ -120,7 +120,7 @@ function Actions({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
       <span class="muted resume-size" title="Large transcripts cost more to resume">
         {bytes(r.transcriptBytes)}
       </span>
-      <span class="spacer" />
+      <span class="sep" aria-hidden="true" />
       <button class="btn" onClick={() => api.open(r.sessionId, 'dir').then((x) => showToast(x.message)).catch((e: Error) => showToast(e.message))} disabled={r.cwdExists === false}>
         Open dir
       </button>
