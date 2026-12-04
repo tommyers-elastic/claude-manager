@@ -76,7 +76,7 @@ export class Worktrees {
     // Every repository a session ran in, main checkout or worktree.
     const mains = new Set<string>()
     for (const r of rows) {
-      const root = r.worktree?.mainRoot ?? r.repoRoot
+      const root = r.repoRoot
       if (root && SAFE_PATH.test(root)) mains.add(root)
     }
     const key = [...mains].sort().join('\n')

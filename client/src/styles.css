@@ -1376,10 +1376,6 @@ mark {
 
 /* Worktrees ----------------------------------------------------------------- */
 
-.tag.wt {
-  margin-left: 6px;
-  flex: none;
-}
 .tag.stale {
   border-color: var(--amber);
   color: var(--amber);

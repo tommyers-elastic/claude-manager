@@ -334,13 +334,13 @@ export class Store {
     return out.sort((a, b) => (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? ''))
   }
 
-  /** Where cwd sits in git: main checkout root, and the linked worktree if any. Cached for 5 minutes. */
+  /** The git repository cwd is in. Cached for 5 minutes. */
   gitLocation(cwd: string | null): GitLocation {
-    const none: GitLocation = { repoName: null, repoRoot: null, worktree: null }
-    if (!cwd) return none
+    if (!cwd) return { repoName: null, repoRoot: null }
     const hit = this.gitCache.get(cwd)
     if (hit && Date.now() - hit.at < 5 * 60_000) return hit.loc
-    const loc = findGit(cwd) ?? none
+    const root = findRepoRoot(cwd)
+    const loc = { repoName: root ? path.basename(root) : null, repoRoot: root }
     this.gitCache.set(cwd, { loc, at: Date.now() })
     return loc
   }
@@ -610,30 +610,13 @@ export { totalTokens }
 export interface GitLocation {
   repoName: string | null
   repoRoot: string | null
-  worktree: SessionRow['worktree']
 }
 
-/**
- * Walk up from `dir` to the nearest .git. A directory means a main checkout; a
- * file ("gitdir: <main>/.git/worktrees/<name>") means a linked worktree. Only
- * reads that one small file: git itself isn't run here.
- */
-export function findGit(dir: string): GitLocation | null {
+/** Nearest ancestor of `dir` (inclusive) containing a .git entry. Reads nothing; git isn't run. */
+export function findRepoRoot(dir: string): string | null {
   let d = dir
   for (let i = 0; i < 40; i++) {
-    const g = path.join(d, '.git')
-    try {
-      const st = fs.statSync(g)
-      if (st.isDirectory()) return { repoName: path.basename(d), repoRoot: d, worktree: null }
-      if (st.isFile() && st.size < 4096) {
-        const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(g, 'utf8'))
-        const gitdir = m ? path.resolve(d, m[1].trim()) : null
-        const wt = gitdir ? /^(.*)\/\.git\/worktrees\/([^/]+)$/.exec(gitdir) : null
-        if (wt) return { repoName: path.basename(wt[1]), repoRoot: wt[1], worktree: { name: path.basename(d), root: d, mainRoot: wt[1] } }
-        // A submodule or other gitdir link: treat as its own repository.
-        return { repoName: path.basename(d), repoRoot: d, worktree: null }
-      }
-    } catch {}
+    if (fs.existsSync(path.join(d, '.git'))) return d
     const up = path.dirname(d)
     if (up === d) return null
     d = up

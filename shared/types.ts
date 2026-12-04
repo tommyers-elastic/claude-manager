@@ -93,10 +93,8 @@ export interface SessionRow {
   transcriptPath: string
   cwd: string | null
   cwdExists: boolean | null
-  repoName: string | null // the main repository's folder name, also for worktrees
-  /** Set when cwd is inside a linked git worktree (not the main checkout). */
-  worktree: { name: string; root: string; mainRoot: string } | null
-  /** Main checkout of the repository, if cwd is in one. */
+  repoName: string | null
+  /** Root of the git repository cwd is in (sessions start in main checkouts; worktrees are linked by the files they touch). */
   repoRoot: string | null
   gitBranch: string | null
   pr: PrLink | null
