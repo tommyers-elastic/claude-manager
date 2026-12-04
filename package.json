@@ -8,12 +8,12 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning server/main.ts",
+    "start": "vite build --config client/vite.config.ts --logLevel warn && node --disable-warning=ExperimentalWarning server/main.ts",
     "dev": "node --disable-warning=ExperimentalWarning --watch-path=server --watch-path=shared server/main.ts --dev",
     "dev:client": "vite --config client/vite.config.ts",
     "build": "vite build --config client/vite.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p client/tsconfig.json --noEmit",
-    "test": "node --disable-warning=ExperimentalWarning --test server/*.test.ts"
+    "test": "node --disable-warning=ExperimentalWarning --test server/core.test.ts"
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.10.6",

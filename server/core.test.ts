@@ -1,0 +1,129 @@
+// Tests for the behaviour that is easy to get subtly wrong. Run: pnpm test
+
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { applyEntry, emptyTokens, isHumanPrompt, newSessionAcc, splitLines } from './parse.ts'
+import { fit, Pricing, sessionCost } from './pricing.ts'
+import { parseQuery } from './search.ts'
+import { shellQuote } from './store.ts'
+
+const asst = (id: string, at: string, usage: Record<string, unknown>, content: unknown[] = [{ type: 'text', text: 'hi' }]) => ({
+  type: 'assistant', timestamp: at, message: { id, model: 'claude-opus-5-5', usage, content },
+})
+
+test('usage is counted once per message id, even though each content block is its own entry', () => {
+  const acc = newSessionAcc('s')
+  const u = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 20, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 20 } }
+  applyEntry(acc, asst('m1', '2026-01-01T00:00:00Z', u, [{ type: 'thinking' }]))
+  applyEntry(acc, asst('m1', '2026-01-01T00:00:01Z', u, [{ type: 'text', text: 'x' }]))
+  applyEntry(acc, asst('m1', '2026-01-01T00:00:02Z', u, [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }]))
+  const t = acc.tokensByModel['claude-opus-5-5']
+  assert.equal(t.requests, 1)
+  assert.equal(t.input, 10)
+  assert.equal(t.cacheWrite1h, 20)
+  assert.equal(t.cacheWrite5m, 0)
+  assert.equal(acc.toolCalls, 1)
+  // Context at last request = input + cache read + cache write.
+  assert.equal(acc.lastContext, 130)
+})
+
+test('a trailing partial line is not consumed, so it is re-read once complete', () => {
+  const buf = Buffer.from('{"a":1}\n{"b":2}\n{"c":')
+  const { lines, consumed } = splitLines(buf)
+  assert.deepEqual(lines, ['{"a":1}', '{"b":2}'])
+  assert.equal(consumed, 16)
+  assert.deepEqual(splitLines(Buffer.from('{"partial":')), { lines: [], consumed: 0 })
+})
+
+test('only things a person typed count as prompts', () => {
+  const u = (content: unknown, extra = {}) => ({ type: 'user', message: { content }, ...extra })
+  assert.equal(isHumanPrompt(u('fix the bug')), 'fix the bug')
+  assert.equal(isHumanPrompt(u('<command-name>/model</command-name>')), null)
+  assert.equal(isHumanPrompt(u('<task-notification>x')), null)
+  assert.equal(isHumanPrompt(u('x', { isMeta: true })), null)
+  assert.equal(isHumanPrompt(u('x', { origin: { kind: 'peer' } })), null)
+  assert.equal(isHumanPrompt(u([{ type: 'tool_result', content: 'x' }])), null)
+})
+
+test('idle compactions are flagged so they never calibrate the context limit', () => {
+  const acc = newSessionAcc('s')
+  applyEntry(acc, { type: 'system', subtype: 'compact_boundary', timestamp: '2026-01-01T00:00:00Z', compactMetadata: { trigger: 'auto', preTokens: 250000, postTokens: 20000 } })
+  applyEntry(acc, { type: 'system', subtype: 'informational', timestamp: '2026-01-01T00:00:01Z', content: 'Compacted while idle, before the prompt cache expired' })
+  assert.equal(acc.compactions.length, 1)
+  assert.equal(acc.compactions[0].idle, true)
+  assert.equal(acc.lastContext, 20000)
+})
+
+// ---- pricing
+
+const sample = (i: number, o: number, cr: number, w1: number, rates = [4, 20, 0.2]) => ({
+  tokens: { ...emptyTokens(), input: i, output: o, cacheRead: cr, cacheWrite1h: w1 },
+  costUSD: (rates[0] * (i + 2 * w1) + rates[1] * o + rates[2] * cr) / 1e6,
+})
+
+test('rates are recovered exactly from cost-state samples', () => {
+  const r = fit([sample(630, 5306, 702150, 37675), sample(84, 12501, 2970461, 77151), sample(500, 1000, 100000, 5000), sample(100, 90000, 9000000, 300000)])
+  assert.ok(r)
+  assert.ok(Math.abs(r.input * 1e6 - 4) < 1e-6)
+  assert.ok(Math.abs(r.output * 1e6 - 20) < 1e-6)
+  assert.ok(Math.abs(r.cacheRead! * 1e6 - 0.2) < 1e-6)
+})
+
+test('an outlier (fast mode, long context) is dropped, but no consensus means no rate', () => {
+  const good = [sample(630, 5306, 702150, 37675), sample(84, 12501, 2970461, 77151), sample(500, 1000, 100000, 5000), sample(100, 90000, 9000000, 300000), sample(10, 50000, 1000000, 1000)]
+  const outlier = { ...sample(1000, 20000, 500000, 9000), costUSD: 99 }
+  assert.ok(fit([...good, outlier]))
+  // Four inconsistent samples must not "agree" on a made-up rate.
+  const noise = [sample(1, 2, 3, 4, [1, 2, 3]), sample(5, 1, 9, 2, [9, 1, 1]), sample(7, 7, 1, 1, [2, 8, 4]), sample(3, 9, 9, 9, [5, 5, 0.1])]
+  assert.equal(fit(noise), null)
+})
+
+test('session cost: reported total is used while current, then extended by later tokens', () => {
+  const p = new Pricing()
+  p.setSeeds({ m: { input: 1, output: 1, cacheRead: 1 } })
+  const t = (n: number) => ({ ...emptyTokens(), input: n })
+  const cs = { totalCostUSD: 5, requestsSeen: 3, mainTokensAt: { m: t(1_000_000) }, at: '2026-01-01T00:00:00Z' }
+  assert.deepEqual(sessionCost(p, { costState: cs, requests: 3, mainByModel: { m: t(1_000_000) }, subagents: [] }), { usd: 5, source: 'reported' })
+  const later = sessionCost(p, { costState: cs, requests: 4, mainByModel: { m: t(3_000_000) }, subagents: [] })
+  assert.equal(later.source, 'estimated')
+  assert.equal(later.usd, 7) // $5 reported + 2M tokens at $1/M
+  const unknown = sessionCost(p, { costState: null, requests: 1, mainByModel: { other: t(10) }, subagents: [] })
+  assert.equal(unknown.source, 'partial')
+  assert.deepEqual(unknown.unpricedModels, ['other'])
+})
+
+// ---- quoting
+
+test('shell quoting survives quotes and metacharacters', () => {
+  assert.equal(shellQuote(`/tmp/it's $(rm -rf ~)`), `'/tmp/it'\\''s $(rm -rf ~)'`)
+})
+
+test('search input can never become FTS syntax', () => {
+  const q = parseQuery('foo" OR bar NEAR(x dir:kibana "a b"')
+  assert.equal(q.filters.dir, 'kibana')
+  assert.ok(!/(^|\s)OR(\s|$)/.test(q.fts.replace(/"[^"]*"/g, '')))
+})
+
+// ---- hooks installer round trip (on a temp copy, never the real file)
+
+test('hook install appends next to existing hooks and uninstall restores the original', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-hooks-'))
+  process.env.CLAUDE_MANAGER_DIR = dir
+  const h = await import('./hooks.ts')
+  const root = path.join(dir, 'claude')
+  fs.mkdirSync(root)
+  const original = { model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: '/bin/true' }] }] } }
+  fs.writeFileSync(path.join(root, 'settings.json'), JSON.stringify(original, null, 2) + '\n')
+  const tok = 'T'.repeat(40)
+  assert.equal(h.apply(root, 4777, tok, true).ok, true)
+  const after = JSON.parse(fs.readFileSync(path.join(root, 'settings.json'), 'utf8'))
+  assert.deepEqual(after.hooks.Stop[0], original.hooks.Stop[0])
+  assert.equal(h.hooksInstalled(root, 4777, tok), true)
+  assert.equal(h.hooksInstalled(root, 4777, 'X'.repeat(40)), false)
+  assert.equal(h.apply(root, 4777, tok, false).ok, true)
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'settings.json'), 'utf8')), original)
+  fs.rmSync(dir, { recursive: true, force: true })
+})

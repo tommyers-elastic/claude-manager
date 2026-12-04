@@ -100,14 +100,16 @@ export function baseModel(model: string): string {
 }
 
 /**
- * Least-squares fit of (input, output, cacheRead) rates, made robust by
- * repeatedly dropping the worst-fitting sample until the rest agree within 1%.
- * Outliers are real (fast mode and long-context pricing, entries without a
- * cache-write tier split), so a fit is trusted only if at least 4 samples and
- * three quarters of them agree. Otherwise we'd rather fall back than mislead.
+ * Recover (input, output, cacheRead) rates by consensus: solve exactly from
+ * small subsets of samples, keep the solution most samples agree with (within
+ * 1%), then refine by least squares over those. Outliers are real (fast mode,
+ * long-context pricing, entries without a cache-write tier split), and a single
+ * extreme one would wreck a plain least-squares fit. A fit is trusted only if
+ * at least 4 samples and three quarters of them agree; otherwise we fall back
+ * rather than mislead.
  */
 export function fit(samples: Sample[]): Rates | null {
-  let rows = samples.map((s) => {
+  const rows = samples.map((s) => {
     const t = s.tokens
     return {
       x: [t.input + 1.25 * t.cacheWrite5m + 2 * t.cacheWrite1h, t.output, t.cacheRead],
@@ -115,18 +117,54 @@ export function fit(samples: Sample[]): Rates | null {
     }
   })
   const minInliers = Math.max(4, Math.ceil(rows.length * 0.75))
-  while (rows.length >= minInliers) {
-    const r = lsq(rows)
-    if (!r) return null
-    const errs = rows.map((row) => Math.abs(dot(r.perTok, row.x) - row.y) / Math.max(row.y, 0.001))
-    const worst = errs.indexOf(Math.max(...errs))
-    if (errs[worst] <= 0.01) {
-      if (!r.used.includes(0) || !r.used.includes(1)) return null // unknown, not free
-      return { input: r.perTok[0], output: r.perTok[1], cacheRead: r.used.includes(2) ? r.perTok[2] : null, source: 'learned' }
-    }
-    rows = rows.filter((_, i) => i !== worst)
+  if (rows.length < minInliers) return null
+  const used = [0, 1, 2].filter((j) => rows.some((r) => r.x[j] > 0))
+  const k = used.length
+  if (k === 0) return null
+  const agrees = (perTok: number[], r: (typeof rows)[number]) => Math.abs(dot(perTok, r.x) - r.y) <= 0.01 * Math.max(r.y, 0.001)
+
+  let best: typeof rows = []
+  for (const subset of subsets(rows.length, k, 3000)) {
+    const sol = lsq(subset.map((i) => rows[i]))
+    if (!sol) continue
+    const inliers = rows.filter((r) => agrees(sol.perTok, r))
+    if (inliers.length > best.length) best = inliers
+    if (best.length === rows.length) break
   }
-  return null
+  if (best.length < minInliers) return null
+  const r = lsq(best)
+  if (!r || !best.every((row) => agrees(r.perTok, row))) return null
+  if (!r.used.includes(0) || !r.used.includes(1)) return null // unknown, not free
+  return { input: r.perTok[0], output: r.perTok[1], cacheRead: r.used.includes(2) ? r.perTok[2] : null, source: 'learned' }
+}
+
+/** Index subsets of size k: all of them if few, else a deterministic sample. */
+function* subsets(n: number, k: number, max: number): Generator<number[]> {
+  const total = choose(n, k)
+  if (total <= max) {
+    const idx = Array.from({ length: k }, (_, i) => i)
+    while (true) {
+      yield [...idx]
+      let i = k - 1
+      while (i >= 0 && idx[i] === n - k + i) i--
+      if (i < 0) return
+      idx[i]++
+      for (let j = i + 1; j < k; j++) idx[j] = idx[j - 1] + 1
+    }
+  }
+  let seed = 0x9e3779b9
+  const rand = () => ((seed = (Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x6d2b79f5) >>> 0) / 2 ** 32)
+  for (let t = 0; t < max; t++) {
+    const pick = new Set<number>()
+    while (pick.size < k) pick.add(Math.floor(rand() * n))
+    yield [...pick]
+  }
+}
+
+function choose(n: number, k: number): number {
+  let r = 1
+  for (let i = 0; i < k; i++) r = (r * (n - i)) / (i + 1)
+  return r
 }
 
 const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
