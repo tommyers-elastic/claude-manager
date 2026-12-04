@@ -1297,6 +1297,31 @@ tr.row.selected .row-actions,
 .ctx-pct {
   min-width: 2.6em;
 }
+.ctx-spark {
+  flex: none;
+  display: block;
+  --spark: var(--fg-3);
+}
+.ctx-spark.warn {
+  --spark: var(--warn);
+}
+.ctx-spark.danger {
+  --spark: var(--st-error);
+}
+.ctx-spark .area {
+  fill: color-mix(in srgb, var(--spark) 16%, transparent);
+  stroke: none;
+}
+.ctx-spark .line {
+  fill: none;
+  stroke: var(--spark);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.ctx-spark .dot {
+  fill: var(--spark);
+}
 .empty {
   padding: 48px 20px;
   text-align: center;

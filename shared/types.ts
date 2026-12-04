@@ -149,6 +149,8 @@ export interface SessionRow {
   tokens: TokenTotals // main thread + subagents
   cost: Cost
   context: Context
+  /** Main-thread context size over the session, thinned to about 40 points that keep every peak and drop (compactions show as cliffs). */
+  contextTrend: number[]
   subagents: SubagentCounts
   isCoordinator: boolean
 

@@ -435,6 +435,7 @@ export class Store {
       tokens,
       cost,
       context: this.context(acc),
+      contextTrend: trendOf(acc?.contextSeries ?? []),
       subagents: counts,
       isCoordinator: subs.length >= 5 || counts.running >= 2 || live?.kind === 'background',
       permissionMode: acc?.permissionMode ?? null,
@@ -660,4 +661,30 @@ function prsOf(acc: { pr: { url: string } | null; prs?: SessionPr[] } | null | u
   const i = list.findIndex((p) => p.url === acc?.pr?.url)
   if (i > 0) list.unshift(...list.splice(i, 1))
   return list
+}
+
+/**
+ * Thin a context series for the list sparkline: per bucket keep the lowest and
+ * highest value in time order, so peaks and the drop at each compaction survive.
+ * Always ends on the latest value.
+ */
+export function trendOf(series: readonly (readonly [string, number])[], buckets = 20): number[] {
+  const n = series.length
+  if (n <= buckets * 2) return series.map((p) => p[1])
+  const out: number[] = []
+  for (let b = 0; b < buckets; b++) {
+    const lo = Math.floor((b * n) / buckets)
+    const hi = Math.floor(((b + 1) * n) / buckets)
+    let iMin = lo
+    let iMax = lo
+    for (let i = lo; i < hi; i++) {
+      if (series[i][1] < series[iMin][1]) iMin = i
+      if (series[i][1] > series[iMax][1]) iMax = i
+    }
+    if (iMin === iMax) out.push(series[iMin][1])
+    else out.push(...(iMin < iMax ? [series[iMin][1], series[iMax][1]] : [series[iMax][1], series[iMin][1]]))
+  }
+  const last = series[n - 1][1]
+  if (out[out.length - 1] !== last) out.push(last)
+  return out
 }

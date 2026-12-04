@@ -10,7 +10,7 @@ import { cleanEnv } from './launcher.ts'
 import { applyEntry, emptyTokens, isHumanPrompt, newSessionAcc, splitLines } from './parse.ts'
 import { fit, Pricing, sessionCost } from './pricing.ts'
 import { parseQuery } from './search.ts'
-import { shellQuote } from './store.ts'
+import { shellQuote, trendOf } from './store.ts'
 import { redact } from './indexer.ts'
 
 const asst = (id: string, at: string, usage: Record<string, unknown>, content: unknown[] = [{ type: 'text', text: 'hi' }]) => ({
@@ -256,4 +256,18 @@ test('Terminals we open do not inherit the starting Claude Code session\'s marke
     CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_PID: '9', CLAUDE_CONFIG_DIR: '/c', CLAUDE_CODE_USE_BEDROCK: '1', PATH: '/bin', HOME: '/h',
   })
   assert.deepEqual(Object.keys(env).sort(), ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CONFIG_DIR', 'HOME', 'PATH'])
+})
+
+test('The list sparkline keeps compaction cliffs and ends on the latest value', () => {
+  // 300 requests climbing to 380k, a compaction to 25k, then climbing again.
+  const series: [string, number][] = []
+  for (let i = 0; i < 150; i++) series.push(['t', 25_000 + i * 2_400])
+  for (let i = 0; i < 150; i++) series.push(['t', 25_000 + i * 1_000])
+  const t = trendOf(series)
+  assert.ok(t.length <= 41)
+  assert.equal(t[t.length - 1], series[299][1])
+  assert.equal(Math.max(...t), 25_000 + 149 * 2_400)
+  const peak = t.indexOf(Math.max(...t))
+  assert.ok(t[peak + 1] < t[peak] / 2, 'the drop right after the peak is kept')
+  assert.deepEqual(trendOf([['t', 5], ['t', 9]]), [5, 9])
 })

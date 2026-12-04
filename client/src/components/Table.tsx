@@ -104,6 +104,31 @@ export function costShort(c: Cost): string {
   return (c.source === 'partial' ? '≥$' : '$') + v
 }
 
+const SPARK_W = 60
+const SPARK_H = 18
+
+/**
+ * Context over the session as a tiny area chart. The shape is the point (each
+ * compaction is a drop); the level is the percentage beside it. Scaled to the
+ * session's own peak, with a floor at 40% of the limit so a barely-used
+ * session doesn't look full.
+ */
+function Spark({ trend, limit, level }: { trend: number[]; limit: number | null; level: string }) {
+  const scale = Math.max(...trend, (limit ?? 0) * 0.4, 1)
+  const pad = 1.5
+  const x = (i: number) => pad + (i * (SPARK_W - 2 * pad)) / (trend.length - 1)
+  const y = (v: number) => SPARK_H - pad - Math.min(1, v / scale) * (SPARK_H - 2 * pad)
+  const line = trend.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')
+  const end = trend[trend.length - 1]
+  return (
+    <svg class={`ctx-spark ${level}`} width={SPARK_W} height={SPARK_H} viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} aria-hidden="true">
+      <path class="area" d={`${line}L${x(trend.length - 1).toFixed(1)},${SPARK_H - pad}L${pad},${SPARK_H - pad}Z`} />
+      <path class="line" d={line} />
+      <circle class="dot" cx={x(trend.length - 1)} cy={y(end)} r="1.8" />
+    </svg>
+  )
+}
+
 export function ContextBar({ r, wide }: { r: SessionRow; wide?: boolean }) {
   const c = r.context
   const cfg = meta.value?.config
@@ -121,11 +146,18 @@ export function ContextBar({ r, wide }: { r: SessionRow; wide?: boolean }) {
       ? `Compacted ${c.compactions} time${c.compactions === 1 ? '' : 's'}${c.lastCompactedAt ? `, last ${exactTime(c.lastCompactedAt)}` : ''}`
       : 'Never compacted',
   ].join('\n')
+  // In the list, a sparkline of context over the session: every compaction is a visible drop.
+  const trend = r.contextTrend
+  const spark = !wide && trend.length >= 3
   return (
     <span class="ctx" title={title}>
-      <span class="ctx-bar" aria-hidden="true">
-        <span class={`ctx-fill ${level}`} style={{ width: `${Math.min(100, pct ?? 0)}%` }} />
-      </span>
+      {spark ? (
+        <Spark trend={trend} limit={c.limit} level={level} />
+      ) : (
+        <span class="ctx-bar" aria-hidden="true">
+          <span class={`ctx-fill ${level}`} style={{ width: `${Math.min(100, pct ?? 0)}%` }} />
+        </span>
+      )}
       {pct != null ? <span class="num ctx-pct">{Math.round(pct)}%</span> : <span class="num">{compact(c.tokens)}</span>}
       {wide && <span class="faint">{compact(c.tokens)} tokens</span>}
     </span>
