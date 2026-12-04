@@ -1693,7 +1693,6 @@ tr.row.moved td {
 .msg-assistant .msg-body {
   font-size: var(--fs-13);
   line-height: 1.55;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .msg-system {
@@ -2291,10 +2290,14 @@ mark {
   table-layout: fixed;
 }
 .wt-table th:nth-child(1) { width: 32%; }
-.wt-table th:nth-child(2) { width: 27%; }
-.wt-table th:nth-child(3) { width: 15%; }
-.wt-table th:nth-child(4) { width: 15%; }
-.wt-table th:nth-child(5) { width: 11%; }
+.wt-table th:nth-child(2) { width: 28%; }
+.wt-table th:nth-child(3) { width: 20%; }
+.wt-table th:nth-child(4) { width: 20%; }
+.wt-table th:nth-child(5) { width: 140px; }
+.wt-table td.wt-actions {
+  overflow: visible;
+  text-overflow: clip;
+}
 .wt-table td {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2465,4 +2468,256 @@ mark {
 .pr-main:has(.pr-title) .pr-num {
   font-size: var(--fs-12);
   font-weight: 400;
+}
+
+/* Markdown ------------------------------------------------------------------ */
+.md {
+  font-size: var(--fs-14);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.md.small-md {
+  font-size: var(--fs-13);
+  color: var(--fg-2);
+}
+.md > * {
+  margin: 0;
+}
+.md > * + * {
+  margin-top: 0.6em;
+}
+.md ul,
+.md ol {
+  padding-left: 1.3em;
+}
+.md li + li {
+  margin-top: 0.15em;
+}
+.md li.d1 {
+  margin-left: 1.2em;
+}
+.md li.d2,
+.md li.d3 {
+  margin-left: 2.4em;
+}
+.md code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  padding: 0.05em 0.35em;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.md .md-code {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  overflow-x: auto;
+  font-size: var(--fs-12);
+  line-height: 1.45;
+}
+.md .md-code code {
+  padding: 0;
+  background: none;
+  white-space: pre;
+}
+.md .md-h {
+  font-weight: 600;
+  color: var(--fg);
+}
+.md .md-h1 {
+  font-size: 1.1em;
+}
+.md strong {
+  font-weight: 600;
+  color: var(--fg);
+}
+.md a {
+  color: var(--link, var(--accent));
+}
+.md blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+  color: var(--fg-2);
+}
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.md-table {
+  overflow-x: auto;
+}
+.md-table table {
+  border-collapse: collapse;
+  font-size: var(--fs-12);
+}
+.md-table th,
+.md-table td {
+  padding: 4px 10px 4px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.md-table th {
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.md-clamp {
+  max-height: 8.5em;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+
+/* Pages (Usage, Worktrees) ----------------------------------------------------- */
+.page-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--surface-1);
+  min-height: 57px;
+}
+.page {
+  padding: 20px 24px 56px;
+  max-width: 1320px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.page > * {
+  margin: 0;
+}
+.page-note {
+  max-width: 80ch;
+  line-height: 1.5;
+}
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+.kpi {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg, 12px);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-1);
+}
+.kpi-label {
+  font-size: var(--fs-12);
+  color: var(--fg-3);
+}
+.kpi-value {
+  margin-top: 4px;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-hint {
+  margin-top: 2px;
+  font-size: var(--fs-12);
+  color: var(--fg-3);
+  min-height: 1.4em;
+}
+.card {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg, 12px);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-1);
+  min-width: 0;
+  overflow: hidden;
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.card-head h3 {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+.card > .chart,
+.card > .usage-days,
+.card > .note {
+  margin: 12px 16px;
+}
+.card > .link-btn.small {
+  margin: 8px 16px 12px;
+}
+.card > p.muted.small {
+  padding: 12px 16px;
+  margin: 0;
+}
+.mini.card-table {
+  width: 100%;
+}
+.mini.card-table th:first-child,
+.mini.card-table td:first-child {
+  padding-left: 16px;
+}
+.mini.card-table th:last-child,
+.mini.card-table td:last-child {
+  padding-right: 16px;
+}
+.mini.card-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.mini.card-table tbody tr:hover td {
+  background: var(--hover);
+}
+.usage-grid {
+  gap: 16px;
+}
+.spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  animation: spin 0.9s linear infinite;
+  vertical-align: -2px;
+}
+.checking {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.wt-remove {
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+}
+.wt-row:hover .wt-remove,
+.wt-remove:focus-visible,
+.wt-remove.suggest {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 3s;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .card,
+  .kpi {
+    background: color-mix(in srgb, var(--surface-2) 70%, var(--surface-1));
+  }
+}
+
+/* In a tight row the meta strip fades out instead of being cut off. The right
+   padding sits under the fade, so nothing fades unless the strip overflows. */
+.title-meta {
+  padding-right: 24px;
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+.title-meta .wt-chip {
+  max-width: 200px;
+}
+.wt-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

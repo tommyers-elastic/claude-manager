@@ -66,7 +66,12 @@ function openSession(id: string | null) {
 
 function StatusCell({ w, st }: { w: WorktreeInfo; st: WorktreeStatus | undefined }) {
   if (!w.exists) return <span class="wt-state bad">directory gone</span>
-  if (!st) return <span class="muted">checking…</span>
+  if (!st)
+    return (
+      <span class="faint checking">
+        <span class="spinner" aria-hidden="true" /> checking
+      </span>
+    )
   if (st.error) return <span class="muted" title={st.error}>couldn't check</span>
   const parts: { text: string; warn: boolean; title?: string }[] = []
   if (st.changed) parts.push({ text: `${st.changed} changed`, warn: true })
@@ -152,15 +157,15 @@ function WorktreeRow({ w, st }: { w: WorktreeInfo; st: WorktreeStatus | undefine
       <td class="wt-actions">
         {w.removeCommand && (
           <button
-            class={`btn small${isClean(st) && w.stale ? '' : ' quiet'}`}
+            class={`btn small wt-remove${isClean(st) && w.stale ? ' suggest' : ''}`}
             title={
               isClean(st)
-                ? `Copy: ${w.removeCommand}`
-                : `Copy: ${w.removeCommand}\ngit will refuse while there are uncommitted changes; check unpushed commits first.`
+                ? `Copies the command (runs nothing): ${w.removeCommand}`
+                : `Copies the command (runs nothing): ${w.removeCommand}\ngit will refuse while there are uncommitted changes; check unpushed commits first.`
             }
             onClick={() => void copyWithToast(w.removeCommand!, 'Remove command')}
           >
-            <CopyIcon /> remove cmd
+            <CopyIcon /> Copy remove
           </button>
         )}
       </td>
@@ -171,15 +176,19 @@ function WorktreeRow({ w, st }: { w: WorktreeInfo; st: WorktreeStatus | undefine
 function RepoSection({ repo, status }: { repo: RepoWorktrees; status: Map<string, WorktreeStatus> }) {
   const linked = repo.worktrees.filter((w) => !w.isMain).length
   return (
-    <section class="usage-panel wt-repo">
-      <h3>
-        {repo.name} <span class="muted num">{linked} linked</span>
-        <span class="muted small wt-root">{shortPath(repo.mainRoot, home.value)}</span>
-      </h3>
+    <section class="card wt-repo">
+      <div class="card-head">
+        <h3>{repo.name}</h3>
+        <span class="faint small">{linked} linked</span>
+        <span class="spacer" />
+        <span class="faint small" title={repo.mainRoot}>
+          {shortPath(repo.mainRoot, home.value)}
+        </span>
+      </div>
       {repo.error ? (
         <p class="note error">{repo.error}</p>
       ) : (
-        <table class="mini wt-table">
+        <table class="mini wt-table card-table">
           <thead>
             <tr>
               <th>Worktree</th>
@@ -209,31 +218,32 @@ export function WorktreesView() {
   const checking = linked.filter((w) => w.exists && !status.has(w.path)).length
 
   return (
-    <div class="usage">
-      <div class="usage-head">
-        <h2>Worktrees</h2>
+    <>
+      <div class="toolbar page-head">
+        <h2>
+          Worktrees {report && <span class="num">{linked.length}</span>}
+        </h2>
+        {report && stale > 0 && <span class="tag stale">{stale} stale</span>}
+        {checking > 0 && (
+          <span class="faint small checking">
+            <span class="spinner" aria-hidden="true" /> checking git status for {checking}
+          </span>
+        )}
+        <span class="spacer" />
+        {report && <span class="faint small">checked {relTime(report.checkedAt, now.value)}</span>}
         <button class="btn" onClick={() => void reload()} disabled={loading}>
-          {loading ? 'Checking…' : 'Refresh'}
+          {loading ? <span class="spinner" aria-hidden="true" /> : null}
+          Refresh
         </button>
-        {report && <span class="muted small">checked {relTime(report.checkedAt, now.value)}</span>}
       </div>
+      <div class="page">
       {error && <p class="note error">{error}</p>}
       {report && (
         <>
-          <p class="usage-totals">
-            <span>
-              <strong>{linked.length}</strong> linked worktrees
-            </span>
-            <span>
-              <strong>{stale}</strong> stale
-            </span>
-            {checking > 0 && <span class="muted small">checking git status for {checking}…</span>}
-          </p>
-          <p class="usage-note">
-            Git repositories your sessions ran in. A session, or any of its subagents, counts as using a worktree if it
-            read or edited files there. Read-only: the app runs <code>git worktree list</code> and <code>git status</code>, and
-            never removes anything. Copy the remove command to run it yourself; git refuses while there are uncommitted
-            changes.
+          <p class="faint small page-note">
+            Worktrees of the repositories your sessions worked in. A session, or any of its subagents, counts as using one
+            if it read or edited files there. Read-only: the app runs <code>git worktree list</code> and{' '}
+            <code>git status</code> and never removes anything; copy a remove command to run it yourself.
           </p>
           {withLinked.map((r) => (
             <RepoSection key={r.mainRoot} repo={r} status={status} />
@@ -244,11 +254,12 @@ export function WorktreesView() {
             </p>
           )}
           {report.goneSessions.length > 0 && (
-            <section class="usage-panel">
-              <h3>
-                Sessions in directories that no longer exist <span class="muted num">{report.goneSessions.length}</span>
-              </h3>
-              <table class="mini">
+            <section class="card">
+              <div class="card-head">
+                <h3>Sessions in directories that no longer exist</h3>
+                <span class="faint small">{report.goneSessions.length}</span>
+              </div>
+              <table class="mini card-table">
                 <tbody>
                   {report.goneSessions.map((g) => (
                     <tr key={g.sessionId}>
@@ -267,6 +278,7 @@ export function WorktreesView() {
           )}
         </>
       )}
-    </div>
+      </div>
+    </>
   )
 }

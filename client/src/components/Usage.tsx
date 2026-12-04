@@ -2,9 +2,9 @@ import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { UsageBucket, UsageReport } from '../../../shared/types.ts'
 import { api } from '../api.ts'
-import { compact, estUsd, shortModel, shortPath } from '../format.ts'
+import { compact, estUsd, shortPath } from '../format.ts'
 import { drawerId, home, rows, selectedId, usageDays } from '../store.ts'
-import { DirPath } from './Table.tsx'
+import { DirPath, ModelName } from './Table.tsx'
 
 const RANGES = [7, 30, 90]
 const REFRESH_MS = 60_000
@@ -240,8 +240,11 @@ const LIMIT = 12
 function Panel({ title, total, children }: { title: string; total: number; children: (limit: number) => ComponentChildren }) {
   const [all, setAll] = useState(false)
   return (
-    <section class="usage-panel">
-      <h3>{title}</h3>
+    <section class="card">
+      <div class="card-head">
+        <h3>{title}</h3>
+        {total > 0 && <span class="faint small">{total}</span>}
+      </div>
       {total === 0 ? <p class="muted small">Nothing in this range.</p> : children(all ? Infinity : LIMIT)}
       {total > LIMIT && (
         <button class="link-btn small" onClick={() => setAll(!all)}>
@@ -261,7 +264,7 @@ function Tables({ report }: { report: UsageReport }) {
     <div class="usage-grid">
       <Panel title="By model" total={report.byModel.length}>
         {(limit) => (
-          <table class="mini">
+          <table class="mini card-table">
             <thead>
               <tr>
                 <th>Model</th>
@@ -273,7 +276,9 @@ function Tables({ report }: { report: UsageReport }) {
             <tbody>
               {report.byModel.slice(0, limit).map((m) => (
                 <tr key={m.model}>
-                  <td title={m.model}>{shortModel(m.model)}</td>
+                  <td>
+                    <ModelName model={m.model} />
+                  </td>
                   <td class="num">{compact(m.tokens)}</td>
                   <td class="num">{m.requests.toLocaleString()}</td>
                   <td class="num">
@@ -287,7 +292,7 @@ function Tables({ report }: { report: UsageReport }) {
       </Panel>
       <Panel title="By project" total={report.byProject.length}>
         {(limit) => (
-          <table class="mini">
+          <table class="mini card-table">
             <thead>
               <tr>
                 <th>Directory</th>
@@ -315,7 +320,7 @@ function Tables({ report }: { report: UsageReport }) {
       </Panel>
       <Panel title="Heaviest sessions" total={report.heaviest.length}>
         {(limit) => (
-          <table class="mini">
+          <table class="mini card-table">
             <thead>
               <tr>
                 <th>Session</th>
@@ -392,9 +397,12 @@ export function UsageView() {
   const oldest = report?.oldestTranscriptAt ? new Date(report.oldestTranscriptAt) : null
   const partial = !!(report && oldest && localDay(oldest) > report.from)
 
+  const today = report?.byDay.length ? report.byDay[report.byDay.length - 1] : null
+  const activeDays = report?.byDay.filter((d) => d.tokens > 0).length ?? 0
+
   return (
-    <div class="usage">
-      <div class="usage-head">
+    <>
+      <div class="toolbar page-head">
         <h2>Usage</h2>
         <div class="seg" role="group" aria-label="Range">
           {RANGES.map((n) => (
@@ -404,35 +412,47 @@ export function UsageView() {
           ))}
         </div>
         {report && (
-          <span class="muted small">
+          <span class="faint small">
             {dayLabel(report.from)} – {dayLabel(report.to)}
           </span>
         )}
         <span class="spacer" />
-        {loading && <span class="muted small">Updating…</span>}
+        {loading && <span class="spinner" aria-label="Updating" />}
       </div>
 
+      <div class="page">
       {error && <p class="note error">Couldn't load usage: {error}</p>}
       {!report && !error && <p class="muted">Loading…</p>}
 
       {report && t && (
         <>
-          <p class="usage-totals">
-            <span title={ESTIMATE_NOTE}>
-              <strong class="num">{estUsd(t.usd, t.unpricedTokens > 0)}</strong>{' '}
-              <span class="muted">estimated</span>
-            </span>
-            <span>
-              <strong class="num">{compact(t.tokens)}</strong> <span class="muted">tokens</span>
-            </span>
-            <span>
-              <strong class="num">{t.requests.toLocaleString()}</strong> <span class="muted">requests</span>
-            </span>
-            <span>
-              <strong class="num">{t.sessions.toLocaleString()}</strong> <span class="muted">sessions</span>
-            </span>
-          </p>
-          <p class="small muted usage-note">
+          <div class="kpis">
+            <div class="kpi" title={ESTIMATE_NOTE}>
+              <div class="kpi-label">Estimated cost</div>
+              <div class="kpi-value">{estUsd(t.usd, t.unpricedTokens > 0)}</div>
+              <div class="kpi-hint">
+                {t.usd != null && activeDays ? `${estUsd(t.usd / activeDays)} per active day` : 'Not priced'}
+              </div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Tokens</div>
+              <div class="kpi-value">{compact(t.tokens)}</div>
+              <div class="kpi-hint">{today ? `${compact(today.tokens)} today` : ''}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Requests</div>
+              <div class="kpi-value">{t.requests.toLocaleString()}</div>
+              <div class="kpi-hint">{today ? `${today.requests.toLocaleString()} today` : ''}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Sessions</div>
+              <div class="kpi-value">{t.sessions.toLocaleString()}</div>
+              <div class="kpi-hint">
+                active on {activeDays} of {report.byDay.length} days
+              </div>
+            </div>
+          </div>
+          <p class="faint small page-note">
             Estimates, not billed amounts: each session's cost (as on its row) is spread over its days by usage, priced with rates learned from Claude Code's cost records.
             {t.unpricedTokens > 0 &&
               ` ${compact(t.unpricedTokens)} tokens are from models with no known rate and aren't priced, so totals are lower bounds.`}
@@ -444,8 +464,8 @@ export function UsageView() {
             </p>
           )}
 
-          <section class="usage-panel">
-            <div class="usage-chart-head">
+          <section class="card">
+            <div class="card-head">
               <h3>{metric === 'usd' ? 'Estimated cost per day' : 'Tokens per day'}</h3>
               <span class="spacer" />
               {anyPriced ? (
@@ -472,6 +492,7 @@ export function UsageView() {
           <Tables report={report} />
         </>
       )}
-    </div>
+      </div>
+    </>
   )
 }

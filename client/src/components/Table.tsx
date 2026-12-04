@@ -189,7 +189,8 @@ export function TitleMeta({ r, noRepo }: { r: SessionRow; noRepo?: boolean }) {
           worktreeFilter.value = wt.path
         }}
       >
-        ⎇ {wt.name}
+        <span aria-hidden="true">⎇</span>
+        <span class="wt-chip-name">{wt.name}</span>
         {r.worktrees.length > 1 && <span class="more">+{r.worktrees.length - 1}</span>}
       </button>,
     )

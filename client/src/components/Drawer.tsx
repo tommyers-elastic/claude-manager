@@ -6,6 +6,7 @@ import { api } from '../api.ts'
 import { compact, exactTime, relTime, shortModel, shortPath, totalTokens } from '../format.ts'
 import { drawerId, drawerTab, home, now, rowChanged, rows, showToast, view, worktreeFilter } from '../store.ts'
 import { useDismiss } from './Header.tsx'
+import { Markdown } from './Markdown.tsx'
 import { IconClose, IconMore, IconPencil, IconPin } from './Icons.tsx'
 import { ContextBar, CopyIcon, ModelName, StatusBadge, TitleMeta, costShort, displayLabel } from './Table.tsx'
 
@@ -285,7 +286,12 @@ function WorktreesUsed({ r }: { r: SessionRow }) {
   }, [r.sessionId, key])
   if (!r.worktrees.length) return null
   const describe = (st: WorktreeStatus | undefined) => {
-    if (!st) return <span class="faint">checking…</span>
+    if (!st)
+      return (
+        <span class="faint checking">
+          <span class="spinner" aria-hidden="true" /> checking
+        </span>
+      )
     if (st.error) return <span class="faint">{st.error}</span>
     const bits: string[] = []
     if (st.changed) bits.push(`${st.changed} changed`)
@@ -409,12 +415,18 @@ function Notes({ r }: { r: SessionRow }) {
   )
 }
 
-function Clamped({ text }: { text: string }) {
+function Clamped({ text, md }: { text: string; md?: boolean }) {
   const [more, setMore] = useState(false)
-  const long = text.length > 320
+  const long = text.length > 320 || text.split('\n').length > 6
   return (
     <>
-      <p class={`prose small-prose${long && !more ? ' clamp' : ''}`}>{text}</p>
+      {md ? (
+        <div class={long && !more ? 'md-clamp' : undefined}>
+          <Markdown text={text} class="small-md" />
+        </div>
+      ) : (
+        <p class={`prose small-prose${long && !more ? ' clamp' : ''}`}>{text}</p>
+      )}
       {long && (
         <button class="link-btn small" onClick={() => setMore(!more)}>
           {more ? 'Show less' : 'Show more'}
@@ -445,7 +457,7 @@ function Overview({ r }: { r: SessionRow }) {
       {r.lastMessage && r.lastMessage !== r.summary && (
         <section>
           <h3>Latest from Claude</h3>
-          <Clamped text={r.lastMessage} />
+          <Clamped text={r.lastMessage} md />
         </section>
       )}
       <PullRequests r={r} />
@@ -508,7 +520,7 @@ function Activity({ d }: { d: SessionDetail | null }) {
               <span>{b.m.role === 'user' ? 'You' : 'Claude'}</span>
               <span title={exactTime(b.m.at)}>{relTime(b.m.at, now.value)}</span>
             </div>
-            <div class="msg-body">{b.m.text}</div>
+            {b.m.role === 'assistant' ? <Markdown text={b.m.text} class="msg-body" /> : <div class="msg-body">{b.m.text}</div>}
           </li>
         ),
       )}

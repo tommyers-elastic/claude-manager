@@ -152,6 +152,12 @@ export function cap(s: string, n = TEXT_CAP): string {
   return t.length > n ? t.slice(0, n - 1) + '…' : t
 }
 
+/** Like cap, but keeps line structure (for Markdown shown in the flyout). */
+export function capText(s: string, n = TEXT_CAP): string {
+  const t = s.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+  return t.length > n ? t.slice(0, n - 1) + '…' : t
+}
+
 /** Is this `user` entry something a person typed? */
 export function isHumanPrompt(e: Record<string, any>): string | null {
   if (e.isMeta || e.isCompactSummary || e.isVisibleInTranscriptOnly) return null
@@ -287,7 +293,7 @@ export function applyEntry(acc: SessionAcc, e: Record<string, any>, sink?: Parse
       for (const b of content) {
         if (b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
           sink?.text?.({ uuid: str(e.uuid), role: 'assistant', at, text: b.text })
-          acc.lastAssistant = cap(b.text, 300)
+          acc.lastAssistant = capText(b.text, 600)
         } else if (b?.type === 'tool_use') {
           acc.toolCalls++
           const name = str(b.name) ?? 'tool'
@@ -485,7 +491,7 @@ export interface PeekRaw {
  * the original text and whitespace (export); otherwise it's collapsed and capped.
  */
 export function renderEntry(e: Record<string, any>, full = false): PeekRaw[] {
-  const fmt = (t: string) => (full ? t.trim() : cap(t, 2000))
+  const fmt = (t: string) => (full ? t.trim() : capText(t, 4000))
   const out: PeekRaw[] = []
   const at = str(e.timestamp)
   const uuid = str(e.uuid)
