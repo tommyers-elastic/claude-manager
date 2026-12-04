@@ -1,0 +1,36 @@
+# Claude Manager
+
+A local dashboard of every Claude Code session on this machine, live and historical, ordered from "needs you" to oldest. Design: [docs/spec.md](docs/spec.md). What the transcripts actually contain: [docs/spike.md](docs/spike.md).
+
+## Run
+
+```sh
+pnpm install
+pnpm start          # builds the client, starts on http://127.0.0.1:4777 and opens the browser
+```
+
+The first start prints a URL with a one-time token; opening it sets a cookie, so later visits to `http://127.0.0.1:4777` just work. Needs Node 22.18+ (runs TypeScript directly) and the `claude` CLI on `PATH`.
+
+| Env var | Default | |
+| --- | --- | --- |
+| `CLAUDE_MANAGER_PORT` | `4777` | Hook URLs include the port: reinstall hooks if you change it. |
+| `CLAUDE_MANAGER_DIR` | `~/.claude-manager` | App data: index, token, config, backups. Owner-only. |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config root(s), `:`-separated. |
+
+`pnpm test` runs the tests for the tricky parts (usage de-duplication, partial lines, cost composition, rate learning, hook installer round trip, incremental indexing). `pnpm typecheck` checks both halves.
+
+## Where the data comes from
+
+- **Live status**: `claude agents --json --all`, polled every 2.5 s while a tab is open (never otherwise), plus instantly on hook events.
+- **Everything else**: transcripts under `~/.claude/projects`, read incrementally (only appended bytes) and cached in SQLite.
+- **Costs**: Claude Code records its own cost at each session exit (`cost-state`). That number is shown as-is (`$`). Tokens after it are priced with rates *learned from those records* (`~$`); seed prices in `config.json` are only a fallback for models never seen. A model with no rate shows `≥$` (lower bound).
+- **Context %**: latest request's input + cache tokens, against a per-model limit learned from automatic compactions. Idle compactions don't count. Until a model has been seen auto-compacting, the limit is assumed (shown with `?`).
+
+## Safety
+
+- Read-only on Claude's files. The one exception is **Settings → Hooks**, which shows a diff, backs up `~/.claude/settings.json` to `~/.claude-manager/backups/`, appends its own HTTP hook entries next to yours, and verifies the result. Uninstall removes only its entries (identified by URL).
+- Hooks are observe-only: an empty 200 response, a 3 s timeout, and they fail open if the app isn't running.
+- Server binds to `127.0.0.1`, checks `Host` (DNS rebinding), needs the token cookie, and refuses cross-origin or non-JSON writes. Strict CSP. The hook endpoint has its own token, which can do nothing but post events.
+- Launch actions accept only a session id and an action. The server resolves the directory and command itself, quotes everything, and passes it to AppleScript as an argument. A session that is open elsewhere is never resumed: you get Focus (iTerm2/Terminal tabs found by tty) or Fork (`--fork-session`).
+- Pins, labels, notes and archive live in the app database, never in Claude's files. Hiding stale sessions is a view filter.
+- Search text is redacted for things that look like credentials before indexing, and dropped when Claude Code deletes the transcript.
