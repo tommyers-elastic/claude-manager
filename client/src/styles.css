@@ -1205,7 +1205,7 @@ mark {
 /* Usage --------------------------------------------------------------------- */
 
 .usage {
-  padding: 12px 16px 32px;
+  padding: 18px 20px 40px;
   max-width: 1280px;
 }
 .usage-head {
@@ -1372,4 +1372,110 @@ mark {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+/* Worktrees ----------------------------------------------------------------- */
+
+.tag.wt {
+  margin-left: 6px;
+  flex: none;
+}
+.tag.stale {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+.btn.small {
+  font-size: 12px;
+  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.btn.quiet {
+  color: var(--fg-2);
+  border-color: var(--line);
+}
+.wt-repo h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.wt-root {
+  margin-left: auto;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.wt-table {
+  width: 100%;
+}
+.wt-table td,
+.wt-table th {
+  padding: 9px 10px;
+  vertical-align: middle;
+}
+.wt-row.dim .wt-title strong {
+  color: var(--fg-2);
+}
+.wt-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wt-path {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wt-branch {
+  max-width: 280px;
+}
+.wt-branch .branch-name {
+  display: inline-block;
+  max-width: 220px;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+.wt-branch .pr {
+  margin-left: 6px;
+}
+.wt-status {
+  display: inline-flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wt-state.ok {
+  color: var(--green);
+}
+.wt-state.warn {
+  color: var(--amber);
+}
+.wt-state.bad {
+  color: var(--red);
+}
+.wt-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+.wt-plain {
+  margin: 16px 0;
+}
+/* Same columns in every repository's table. */
+.wt-table {
+  table-layout: fixed;
+}
+.wt-table th:nth-child(1) { width: 32%; }
+.wt-table th:nth-child(2) { width: 27%; }
+.wt-table th:nth-child(3) { width: 15%; }
+.wt-table th:nth-child(4) { width: 15%; }
+.wt-table th:nth-child(5) { width: 11%; }
+.wt-table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wt-branch .branch-name {
+  max-width: calc(100% - 70px);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

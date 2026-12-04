@@ -8,6 +8,7 @@ import { Header } from './components/Header.tsx'
 import { SearchResults } from './components/SearchResults.tsx'
 import { SessionTable } from './components/Table.tsx'
 import { UsageView } from './components/Usage.tsx'
+import { WorktreesView } from './components/Worktrees.tsx'
 import {
   checked,
   connection,
@@ -147,6 +148,8 @@ function App() {
       <main class="main">
         {view.value === 'usage' ? (
           <UsageView />
+        ) : view.value === 'worktrees' ? (
+          <WorktreesView />
         ) : (
           <>
             <SearchResults />

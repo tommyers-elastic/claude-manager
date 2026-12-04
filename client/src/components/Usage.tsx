@@ -20,7 +20,7 @@ const dayLabel = (d: string, long = false) =>
   parseDay(d).toLocaleDateString(undefined, long ? { weekday: 'short', month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric' })
 
 const ESTIMATE_NOTE =
-  'Estimates: tokens × per-model rates learned from Claude Code cost records (or seeded). Indicative on subscription plans.'
+  "Estimates: each session's cost (as on its row) spread over its days by usage, priced with rates learned from Claude Code cost records. Indicative on subscription plans."
 
 function useUsage(days: number) {
   const [report, setReport] = useState<UsageReport | null>(null)

@@ -341,6 +341,9 @@ function ViewSwitch() {
       <button class={v === 'usage' ? 'on' : ''} aria-pressed={v === 'usage'} onClick={() => (view.value = 'usage')}>
         Usage
       </button>
+      <button class={v === 'worktrees' ? 'on' : ''} aria-pressed={v === 'worktrees'} onClick={() => (view.value = 'worktrees')}>
+        Worktrees
+      </button>
     </div>
   )
 }

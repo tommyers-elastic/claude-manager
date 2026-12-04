@@ -93,7 +93,11 @@ export interface SessionRow {
   transcriptPath: string
   cwd: string | null
   cwdExists: boolean | null
-  repoName: string | null
+  repoName: string | null // the main repository's folder name, also for worktrees
+  /** Set when cwd is inside a linked git worktree (not the main checkout). */
+  worktree: { name: string; root: string; mainRoot: string } | null
+  /** Main checkout of the repository, if cwd is in one. */
+  repoRoot: string | null
   gitBranch: string | null
   pr: PrLink | null
 
@@ -271,4 +275,57 @@ export interface BulkMetaRequest {
   sessionIds: string[]
   archived?: boolean
   pinned?: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Worktrees
+
+/** `git status` of one worktree, fetched on demand (about 2 s in a large repo). */
+export interface WorktreeStatus {
+  path: string
+  /** Tracked files with changes (staged or not). */
+  changed: number
+  untracked: number
+  /** Commits not on the upstream; null when the branch has no upstream. */
+  ahead: number | null
+  behind: number | null
+  upstream: string | null
+  error?: string
+}
+
+export interface WorktreeInfo {
+  path: string
+  name: string
+  isMain: boolean
+  /** Null when detached. */
+  branch: string | null
+  head: string | null
+  exists: boolean
+  locked: boolean
+  /** git reports its directory gone; `git worktree prune` would drop it. */
+  prunable: boolean
+  /** Created by Claude Code (under .claude/worktrees). */
+  claudeManaged: boolean
+  sessions: number
+  lastSessionAt: string | null
+  latestSessionId: string | null
+  pr: PrLink | null
+  /** Not the main checkout, and no session there within the stale threshold. */
+  stale: boolean
+  /** For linked worktrees: the command to remove it. Shown to copy, never run by the app. */
+  removeCommand: string | null
+}
+
+export interface RepoWorktrees {
+  mainRoot: string
+  name: string
+  worktrees: WorktreeInfo[]
+  error?: string
+}
+
+export interface WorktreesReport {
+  repos: RepoWorktrees[]
+  /** Sessions whose directory no longer exists. */
+  goneSessions: { sessionId: string; label: string; cwd: string; lastActivityAt: string | null }[]
+  checkedAt: string
 }

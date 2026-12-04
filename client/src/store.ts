@@ -454,8 +454,8 @@ export const allDirs = computed(() => {
 // ---------------------------------------------------------------------------
 // View (reflected in the URL hash so a reload keeps it)
 
-export type View = 'sessions' | 'usage'
-const viewFromHash = (): View => (location.hash === '#usage' ? 'usage' : 'sessions')
+export type View = 'sessions' | 'usage' | 'worktrees'
+const viewFromHash = (): View => (location.hash === '#usage' ? 'usage' : location.hash === '#worktrees' ? 'worktrees' : 'sessions')
 export const view = signal<View>(typeof location === 'undefined' ? 'sessions' : viewFromHash())
 if (typeof window !== 'undefined') {
   const sync = () => (view.value = viewFromHash())
@@ -464,7 +464,7 @@ if (typeof window !== 'undefined') {
   effect(() => {
     const v = view.value
     if (viewFromHash() === v) return
-    history.pushState(null, '', v === 'usage' ? '#usage' : location.pathname + location.search)
+    history.pushState(null, '', v === 'sessions' ? location.pathname + location.search : `#${v}`)
   })
 }
 

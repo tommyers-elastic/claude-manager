@@ -206,3 +206,27 @@ test('redaction catches inline credentials without eating the surrounding comman
   assert.equal(redact('A="-u elastic:changeme"; curl --user=a:b x'), 'A="-u [redacted]"; curl --user=[redacted] x')
   assert.equal(redact('curl -u $cred localhost:9200/_cat'), 'curl -u $cred localhost:9200/_cat')
 })
+
+test('worktrees: a linked worktree resolves to its main repository; git output parses', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { findGit } = await import('./store.ts')
+  const { parseStatus, parseWorktreeList } = await import('./worktrees.ts')
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cm-wt-')))
+  const main = path.join(dir, 'repo')
+  const g = (...a: string[]) => execFileSync('git', a, { cwd: main, stdio: 'pipe' }).toString()
+  fs.mkdirSync(path.join(main, 'src'), { recursive: true })
+  g('init', '-q', '-b', 'main')
+  g('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x')
+  g('worktree', 'add', '-q', '-b', 'feat', path.join(dir, 'repo-feat'))
+
+  assert.deepEqual(findGit(path.join(main, 'src')), { repoName: 'repo', repoRoot: main, worktree: null })
+  assert.deepEqual(findGit(path.join(dir, 'repo-feat')), {
+    repoName: 'repo', repoRoot: main, worktree: { name: 'repo-feat', root: path.join(dir, 'repo-feat'), mainRoot: main },
+  })
+  const list = parseWorktreeList(g('worktree', 'list', '--porcelain'))
+  assert.deepEqual(list.map((w) => [path.basename(w.path), w.branch]), [['repo', 'main'], ['repo-feat', 'feat']])
+
+  const st = parseStatus('/x', '# branch.oid abc\n# branch.head feat\n# branch.upstream origin/feat\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b f.ts\n? new.txt\n? b.txt\n')
+  assert.deepEqual(st, { path: '/x', changed: 1, untracked: 2, ahead: 2, behind: 1, upstream: 'origin/feat' })
+  fs.rmSync(dir, { recursive: true, force: true })
+})

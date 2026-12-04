@@ -82,7 +82,12 @@ function DirCell({ r }: { r: SessionRow }) {
   if (!r.cwd) return <span class="muted">—</span>
   return (
     <span class="dir" title={r.cwd + (r.cwdExists === false ? '\n(directory no longer exists)' : '')}>
-      <DirPath cwd={r.cwd} repo={r.repoName} gone={r.cwdExists === false} />
+      <DirPath cwd={r.cwd} repo={r.worktree?.name ?? r.repoName} gone={r.cwdExists === false} />
+      {r.worktree && (
+        <span class="tag wt" title={`Git worktree "${r.worktree.name}" of ${shortPath(r.worktree.mainRoot, home.value)}`}>
+          worktree
+        </span>
+      )}
       <button
         class="icon-btn copy"
         aria-label="Copy directory path"

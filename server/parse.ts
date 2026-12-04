@@ -196,7 +196,7 @@ function pushCapped<T>(arr: T[], item: T, max: number) {
   if (arr.length > max) arr.splice(0, arr.length - max)
 }
 
-function noteFile(acc: SessionAcc, p: unknown) {
+function noteFile(acc: { filesTouched: string[] }, p: unknown) {
   if (typeof p !== 'string' || !p.startsWith('/')) return
   const i = acc.filesTouched.indexOf(p)
   if (i >= 0) acc.filesTouched.splice(i, 1)
@@ -392,7 +392,7 @@ export function applyEntry(acc: SessionAcc, e: Record<string, any>, sink?: Parse
 // Subagent transcripts
 
 export interface SubagentAcc {
-  v: 3
+  v: 4
   agentId: string
   firstAt: string | null
   lastAt: string | null
@@ -401,10 +401,12 @@ export interface SubagentAcc {
   tokensByModel: Record<string, TokenTotals>
   recentIds: string[]
   daily: Daily
+  /** Files read or edited (worktree attribution), most recent last. */
+  filesTouched: string[]
 }
 
 export const newSubagentAcc = (agentId: string): SubagentAcc => ({
-  v: 3, agentId, firstAt: null, lastAt: null, model: null, lastTool: null, tokensByModel: {}, recentIds: [], daily: {},
+  v: 4, agentId, firstAt: null, lastAt: null, model: null, lastTool: null, tokensByModel: {}, recentIds: [], daily: {}, filesTouched: [],
 })
 
 export function applySubagentEntry(acc: SubagentAcc, e: Record<string, any>): void {
@@ -426,7 +428,12 @@ export function applySubagentEntry(acc: SubagentAcc, e: Record<string, any>): vo
     addDaily(acc.daily, at, model, t)
   }
   for (const b of Array.isArray(m.content) ? m.content : []) {
-    if (b?.type === 'tool_use') acc.lastTool = toolSummary(str(b.name) ?? 'tool', obj(b.input))
+    if (b?.type === 'tool_use') {
+      const input = obj(b.input)
+      acc.lastTool = toolSummary(str(b.name) ?? 'tool', input)
+      noteFile(acc, input?.file_path)
+      noteFile(acc, input?.notebook_path)
+    }
   }
 }
 

@@ -37,6 +37,8 @@ export interface Handlers {
   hook(body: unknown): void
   pricing(): unknown
   usage(days: number): unknown
+  worktrees(): Promise<unknown>
+  worktreeStatus(path: string): Promise<unknown | null>
   bulkMeta(body: Record<string, unknown>): unknown
   /** The session's row (for export), or null. */
   exportRow(id: string): SessionRow | null
@@ -188,6 +190,12 @@ export function createServer(opts: ServerOptions, h: Handlers): http.Server {
       if (method === 'GET' && p === '/api/usage') {
         const days = Math.min(120, Math.max(1, Math.floor(Number(url.searchParams.get('days'))) || 30))
         return send(res, 200, h.usage(days))
+      }
+      if (method === 'GET' && p === '/api/worktrees') return send(res, 200, await h.worktrees())
+      if (method === 'GET' && p === '/api/worktrees/status') {
+        const wp = url.searchParams.get('path') ?? ''
+        const r = wp.length < 4096 ? await h.worktreeStatus(wp) : null
+        return r ? send(res, 200, r) : send(res, 404, { error: 'unknown worktree' })
       }
       if (method === 'POST' && p === '/api/sessions/meta') {
         const r = h.bulkMeta((await readBody(req, 256 * 1024)) as Record<string, unknown>)
