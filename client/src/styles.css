@@ -16,6 +16,7 @@
   --red-bg: #fbe8e6;
   --green: #3c7d3a;
   --neutral-bg: #ececea;
+  --chart: #2f5fb3; /* single-series bars; validated against both surfaces */
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --radius: 4px;
   color-scheme: light dark;
@@ -40,6 +41,7 @@
     --red-bg: #3c1f1d;
     --green: #7fbf7a;
     --neutral-bg: #2a2a2e;
+    --chart: #6690dd;
   }
 }
 
@@ -161,6 +163,12 @@ pre {
 .btn.primary:hover:not(:disabled) {
   background: var(--fg-2);
   border-color: var(--fg-2);
+}
+a.btn {
+  display: inline-block;
+}
+a.btn:hover {
+  text-decoration: none;
 }
 .btn.danger {
   color: var(--red);
@@ -431,6 +439,23 @@ tr.row:hover td {
 }
 tr.row.selected td {
   background: var(--bg-sel);
+}
+tr.row.checked td {
+  background: var(--blue-bg);
+}
+tr.row.checked.selected td {
+  background: var(--bg-sel);
+}
+.sessions th.col-check,
+.sessions td.col-check {
+  width: 1px;
+  padding: 4px 2px 4px 10px;
+  cursor: default;
+}
+.col-check input {
+  margin: 0;
+  vertical-align: middle;
+  cursor: pointer;
 }
 tr.row.dim td {
   color: var(--fg-3);
@@ -1050,4 +1075,210 @@ mark {
     z-index: 30;
     box-shadow: -4px 0 20px rgb(0 0 0 / 0.2);
   }
+}
+
+/* Bulk selection and export ------------------------------------------------ */
+
+.bulk-bar {
+  gap: 8px;
+  padding: 4px 8px;
+  margin: 0 -8px;
+  border-radius: var(--radius);
+  background: var(--blue-bg);
+}
+.bulk-bar .hint {
+  margin-left: auto;
+}
+.dotsep {
+  color: var(--fg-3);
+}
+.menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  min-width: 150px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+  padding: 4px 0;
+}
+.menu-note {
+  margin: 0;
+  padding: 2px 10px 4px;
+}
+.menu button {
+  font: inherit;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  text-align: left;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.menu button:hover,
+.menu button:focus-visible {
+  background: var(--bg-2);
+}
+
+/* Usage --------------------------------------------------------------------- */
+
+.usage {
+  padding: 12px 16px 32px;
+  max-width: 1280px;
+}
+.usage-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.usage-head h2 {
+  font-size: 15px;
+  margin: 0;
+}
+.usage-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  margin: 14px 0 2px;
+  font-size: 14px;
+}
+.usage-totals strong {
+  font-size: 18px;
+  font-weight: 600;
+}
+.usage-note {
+  margin: 0 0 8px;
+}
+.usage-panel {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 12px;
+  min-width: 0;
+}
+.usage-panel h3 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-2);
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.usage-chart-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.usage-chart-head h3 {
+  margin: 0;
+}
+.seg.small button {
+  font-size: 12px;
+  padding: 1px 8px;
+}
+.usage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 0 24px;
+}
+.usage-grid .link-btn.small {
+  margin-top: 6px;
+}
+.usage-days {
+  margin-top: 6px;
+}
+.usage-days summary {
+  cursor: pointer;
+  width: max-content;
+}
+.usage-days table {
+  margin-top: 6px;
+  max-width: 560px;
+}
+.mini td.cell-clip {
+  max-width: 0;
+  width: 100%;
+  overflow: hidden;
+}
+.mini .dir {
+  display: flex;
+}
+.heavy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+  text-align: left;
+  color: var(--fg);
+}
+.heavy > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.heavy:hover .label-text {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.chart {
+  position: relative;
+  width: 100%;
+}
+.chart svg {
+  display: block;
+}
+.chart svg:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.chart-bar {
+  fill: var(--chart);
+}
+.chart svg:has(.chart-bar.on) .chart-bar:not(.on) {
+  opacity: 0.55;
+}
+.chart-unpriced {
+  fill: var(--fg-3);
+}
+.chart-hit {
+  fill: transparent;
+}
+.chart-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.chart-base {
+  stroke: var(--line-2);
+  stroke-width: 1;
+}
+.chart-tick {
+  fill: var(--fg-3);
+  font-size: 11px;
+}
+.chart-uncovered {
+  fill: var(--bg-2);
+}
+.chart-tip {
+  position: absolute;
+  top: 0;
+  z-index: 5;
+  /* Sits above the plot so it never hides the bar it describes. */
+  transform: translate(-50%, calc(-100% - 2px));
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  background: var(--bg);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.12);
 }

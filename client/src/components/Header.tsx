@@ -1,11 +1,14 @@
+import type { ComponentChildren, RefObject } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { AppConfig, DerivedStatus } from '../../../shared/types.ts'
+import type { AppConfig, DerivedStatus, SessionRow } from '../../../shared/types.ts'
+import { bulkMeta, exportRows } from '../actions.ts'
 import { api } from '../api.ts'
 import { STATUS_LABEL, STATUS_ORDER, compact, shortModel } from '../format.ts'
 import {
   allDirs,
   allModels,
   archivedCount,
+  checked,
   connection,
   dirFilter,
   filterText,
@@ -19,11 +22,15 @@ import {
   searchError,
   searchResults,
   searching,
+  setChecked,
   showArchived,
   showStale,
   showToast,
   statusCounts,
   statusFilter,
+  rows,
+  view,
+  visibleIds,
 } from '../store.ts'
 import { hooksModal } from './Dialogs.tsx'
 import { ALL_COLUMNS } from './Table.tsx'
@@ -232,18 +239,17 @@ function Chip<T extends string>({
   )
 }
 
-export function Header() {
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const anchor = useRef<HTMLDivElement>(null)
+/** Closes a popover on an outside click or Escape. */
+function useDismiss(open: boolean, anchor: RefObject<HTMLElement | null>, close: () => void) {
   useEffect(() => {
-    if (!settingsOpen) return
+    if (!open) return
     const onDown = (e: MouseEvent) => {
-      if (anchor.current && !anchor.current.contains(e.target as Node)) setSettingsOpen(false)
+      if (anchor.current && !anchor.current.contains(e.target as Node)) close()
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation()
-        setSettingsOpen(false)
+        close()
       }
     }
     document.addEventListener('mousedown', onDown)
@@ -252,7 +258,98 @@ export function Header() {
       document.removeEventListener('mousedown', onDown)
       window.removeEventListener('keydown', onKey, true)
     }
-  }, [settingsOpen])
+  }, [open])
+}
+
+const rowsFor = (ids: Iterable<string>) => {
+  const all = rows.value
+  return [...ids].map((id) => all.get(id)).filter((r): r is SessionRow => r != null)
+}
+
+/** Export of every visible row, offered while nothing is selected. */
+function ExportMenu() {
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLDivElement>(null)
+  useDismiss(open, anchor, () => setOpen(false))
+  const n = visibleIds.value.length
+  const run = (f: 'csv' | 'json') => {
+    setOpen(false)
+    exportRows(rowsFor(visibleIds.value), f)
+  }
+  return (
+    <div class="popover-anchor" ref={anchor}>
+      <button class="btn" aria-haspopup="menu" aria-expanded={open} disabled={!n} onClick={() => setOpen(!open)}>
+        Export
+      </button>
+      {open && (
+        <div class="menu" role="menu" aria-label="Export visible sessions">
+          <p class="menu-note small muted">
+            {n} visible session{n === 1 ? '' : 's'}
+          </p>
+          <button role="menuitem" onClick={() => run('csv')}>
+            CSV
+          </button>
+          <button role="menuitem" onClick={() => run('json')}>
+            JSON
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function BulkBar() {
+  const sel = checked.value
+  if (!sel.size) return null
+  const ids = [...sel]
+  const vis = visibleIds.value
+  const hidden = ids.filter((id) => !vis.includes(id)).length
+  // Export in display order, then anything selected but now hidden.
+  const ordered = () => [...vis.filter((id) => sel.has(id)), ...ids.filter((id) => !vis.includes(id))]
+  const Act = ({ onClick, children }: { onClick: () => void; children: ComponentChildren }) => (
+    <button class="link-btn" onClick={onClick}>
+      {children}
+    </button>
+  )
+  return (
+    <div class="top-row bulk-bar" role="region" aria-label="Selected sessions">
+      <strong class="num">{sel.size} selected</strong>
+      {hidden > 0 && <span class="muted small">({hidden} hidden by filters)</span>}
+      <span class="dotsep" aria-hidden="true">·</span>
+      <Act onClick={() => bulkMeta(ids, { archived: true })}>Archive</Act>
+      <Act onClick={() => bulkMeta(ids, { archived: false })}>Unarchive</Act>
+      <span class="dotsep" aria-hidden="true">·</span>
+      <Act onClick={() => bulkMeta(ids, { pinned: true })}>Pin</Act>
+      <Act onClick={() => bulkMeta(ids, { pinned: false })}>Unpin</Act>
+      <span class="dotsep" aria-hidden="true">·</span>
+      <Act onClick={() => exportRows(rowsFor(ordered()), 'csv')}>Export CSV</Act>
+      <Act onClick={() => exportRows(rowsFor(ordered()), 'json')}>Export JSON</Act>
+      <span class="dotsep" aria-hidden="true">·</span>
+      <Act onClick={() => setChecked([])}>Clear</Act>
+      <span class="muted small hint">Shift-click selects a range · x toggles · Esc clears</span>
+    </div>
+  )
+}
+
+function ViewSwitch() {
+  const v = view.value
+  return (
+    <div class="seg" role="group" aria-label="View">
+      <button class={v === 'sessions' ? 'on' : ''} aria-pressed={v === 'sessions'} onClick={() => (view.value = 'sessions')}>
+        Sessions
+      </button>
+      <button class={v === 'usage' ? 'on' : ''} aria-pressed={v === 'usage'} onClick={() => (view.value = 'usage')}>
+        Usage
+      </button>
+    </div>
+  )
+}
+
+export function Header() {
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const anchor = useRef<HTMLDivElement>(null)
+  useDismiss(settingsOpen, anchor, () => setSettingsOpen(false))
+  const sessionsView = view.value === 'sessions'
   const m = meta.value
   const counts = statusCounts.value
   const conn = connection.value
@@ -269,22 +366,25 @@ export function Header() {
     <header class="top">
       <div class="top-row">
         <h1 class="brand">Claude sessions</h1>
-        <nav class="counts" aria-label="Sessions by status">
-          {STATUS_ORDER.map((s) =>
-            counts[s] ? (
-              <button
-                key={s}
-                class={`count s-${s}${statusFilter.value.includes(s) ? ' on' : ''}`}
-                aria-pressed={statusFilter.value.includes(s)}
-                onClick={() => toggleStatus(s)}
-                title={`Show only ${STATUS_LABEL[s].toLowerCase()}`}
-              >
-                <span class="dot" aria-hidden="true" />
-                <span class="num">{counts[s]}</span> {STATUS_LABEL[s]}
-              </button>
-            ) : null,
-          )}
-        </nav>
+        <ViewSwitch />
+        {sessionsView && (
+          <nav class="counts" aria-label="Sessions by status">
+            {STATUS_ORDER.map((s) =>
+              counts[s] ? (
+                <button
+                  key={s}
+                  class={`count s-${s}${statusFilter.value.includes(s) ? ' on' : ''}`}
+                  aria-pressed={statusFilter.value.includes(s)}
+                  onClick={() => toggleStatus(s)}
+                  title={`Show only ${STATUS_LABEL[s].toLowerCase()}`}
+                >
+                  <span class="dot" aria-hidden="true" />
+                  <span class="num">{counts[s]}</span> {STATUS_LABEL[s]}
+                </button>
+              ) : null,
+            )}
+          </nav>
+        )}
         <span class="spacer" />
         {m?.indexing && m.indexing.done < m.indexing.total && (
           <span class="muted small">
@@ -314,97 +414,101 @@ export function Header() {
           {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} />}
         </div>
       </div>
-      <div class="top-row filters">
-        <form
-          class="search"
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void runSearch(filterText.value)
-          }}
-        >
-          <input
-            id="search"
-            class="input"
-            type="search"
-            placeholder="Filter sessions (/)  ·  Enter searches transcripts"
-            aria-label="Filter sessions; press Enter to search transcripts"
-            value={filterText.value}
-            onInput={(e) => {
-              filterText.value = (e.target as HTMLInputElement).value
-              if (!filterText.value) searchResults.value = null
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                filterText.value = ''
-                searchResults.value = null
-                ;(e.target as HTMLInputElement).blur()
-              }
-            }}
-          />
-          <button class="btn" type="submit" disabled={!filterText.value.trim() || searching.value}>
-            {searching.value ? 'Searching…' : 'Search transcripts'}
-          </button>
-        </form>
-        <Chip
-          label="Kind"
-          value={kindFilter.value}
-          options={[
-            { value: 'interactive', label: 'Interactive' },
-            { value: 'background', label: 'Background' },
-          ]}
-          onChange={(v) => (kindFilter.value = v)}
-        />
-        <Chip
-          label="Model"
-          value={modelFilter.value}
-          options={allModels.value.map((x) => ({ value: x, label: shortModel(x) }))}
-          onChange={(v) => (modelFilter.value = v)}
-        />
-        <Chip
-          label="Directory"
-          value={dirFilter.value}
-          options={allDirs.value.map((x) => ({ value: x, label: x }))}
-          onChange={(v) => (dirFilter.value = v)}
-        />
-        {anyFilter ? (
-          <button
-            class="link-btn"
-            onClick={() => {
-              filterText.value = ''
-              statusFilter.value = []
-              kindFilter.value = ''
-              modelFilter.value = ''
-              dirFilter.value = ''
-              searchResults.value = null
+      {sessionsView && (
+        <div class="top-row filters">
+          <form
+            class="search"
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void runSearch(filterText.value)
             }}
           >
-            Clear filters
-          </button>
-        ) : null}
-        <span class="spacer" />
-        <div class="seg" role="group" aria-label="Group by">
-          <button class={groupBy.value === 'status' ? 'on' : ''} aria-pressed={groupBy.value === 'status'} onClick={() => (groupBy.value = 'status')}>
-            By status
-          </button>
-          <button class={groupBy.value === 'repo' ? 'on' : ''} aria-pressed={groupBy.value === 'repo'} onClick={() => (groupBy.value = 'repo')}>
-            By repo
-          </button>
-        </div>
-        <StaleSelect />
-        <label class="check small">
-          <input type="checkbox" checked={showStale.value} onChange={(e) => (showStale.value = (e.target as HTMLInputElement).checked)} />
-          Stale
-        </label>
-        <label class="check small">
-          <input
-            type="checkbox"
-            checked={showArchived.value}
-            onChange={(e) => (showArchived.value = (e.target as HTMLInputElement).checked)}
+            <input
+              id="search"
+              class="input"
+              type="search"
+              placeholder="Filter sessions (/)  ·  Enter searches transcripts"
+              aria-label="Filter sessions; press Enter to search transcripts"
+              value={filterText.value}
+              onInput={(e) => {
+                filterText.value = (e.target as HTMLInputElement).value
+                if (!filterText.value) searchResults.value = null
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  filterText.value = ''
+                  searchResults.value = null
+                  ;(e.target as HTMLInputElement).blur()
+                }
+              }}
+            />
+            <button class="btn" type="submit" disabled={!filterText.value.trim() || searching.value}>
+              {searching.value ? 'Searching…' : 'Search transcripts'}
+            </button>
+          </form>
+          <Chip
+            label="Kind"
+            value={kindFilter.value}
+            options={[
+              { value: 'interactive', label: 'Interactive' },
+              { value: 'background', label: 'Background' },
+            ]}
+            onChange={(v) => (kindFilter.value = v)}
           />
-          Archived{archivedCount.value ? ` (${archivedCount.value})` : ''}
-        </label>
-      </div>
+          <Chip
+            label="Model"
+            value={modelFilter.value}
+            options={allModels.value.map((x) => ({ value: x, label: shortModel(x) }))}
+            onChange={(v) => (modelFilter.value = v)}
+          />
+          <Chip
+            label="Directory"
+            value={dirFilter.value}
+            options={allDirs.value.map((x) => ({ value: x, label: x }))}
+            onChange={(v) => (dirFilter.value = v)}
+          />
+          {anyFilter ? (
+            <button
+              class="link-btn"
+              onClick={() => {
+                filterText.value = ''
+                statusFilter.value = []
+                kindFilter.value = ''
+                modelFilter.value = ''
+                dirFilter.value = ''
+                searchResults.value = null
+              }}
+            >
+              Clear filters
+            </button>
+          ) : null}
+          <span class="spacer" />
+          <div class="seg" role="group" aria-label="Group by">
+            <button class={groupBy.value === 'status' ? 'on' : ''} aria-pressed={groupBy.value === 'status'} onClick={() => (groupBy.value = 'status')}>
+              By status
+            </button>
+            <button class={groupBy.value === 'repo' ? 'on' : ''} aria-pressed={groupBy.value === 'repo'} onClick={() => (groupBy.value = 'repo')}>
+              By repo
+            </button>
+          </div>
+          <StaleSelect />
+          <label class="check small">
+            <input type="checkbox" checked={showStale.value} onChange={(e) => (showStale.value = (e.target as HTMLInputElement).checked)} />
+            Stale
+          </label>
+          <label class="check small">
+            <input
+              type="checkbox"
+              checked={showArchived.value}
+              onChange={(e) => (showArchived.value = (e.target as HTMLInputElement).checked)}
+            />
+            Archived{archivedCount.value ? ` (${archivedCount.value})` : ''}
+          </label>
+          {checked.value.size === 0 && <ExportMenu />}
+        </div>
+      )}
+      {sessionsView && <BulkBar />}
     </header>
   )
 }

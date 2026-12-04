@@ -7,7 +7,20 @@ import { HooksModal, LaunchConfirmDialog, Toast, hooksModal } from './components
 import { Header } from './components/Header.tsx'
 import { SearchResults } from './components/SearchResults.tsx'
 import { SessionTable } from './components/Table.tsx'
-import { connection, drawerId, loadInitial, rows, selectedId, statusCounts, visibleIds } from './store.ts'
+import { UsageView } from './components/Usage.tsx'
+import {
+  checked,
+  connection,
+  drawerId,
+  loadInitial,
+  rows,
+  selectedId,
+  setChecked,
+  statusCounts,
+  toggleChecked,
+  view,
+  visibleIds,
+} from './store.ts'
 import './styles.css'
 
 // Tab title and favicon carry the needs-you count, so it shows from other tabs.
@@ -45,7 +58,9 @@ effect(() => {
 
 function isTyping(e: KeyboardEvent) {
   const t = e.target as HTMLElement | null
-  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+  // Checkboxes (row selection) keep the shortcuts working.
+  const toggle = t instanceof HTMLInputElement && (t.type === 'checkbox' || t.type === 'radio')
+  return !!t && !toggle && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
 }
 
 function useKeyboard() {
@@ -54,10 +69,12 @@ function useKeyboard() {
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (launchConfirm.value || hooksModal.value) return
       if (e.key === 'Escape') {
+        // One thing at a time: the drawer first, then the selection.
         if (drawerId.value) drawerId.value = null
+        else if (checked.value.size && !isTyping(e) && view.value === 'sessions') setChecked([])
         return
       }
-      if (isTyping(e)) return
+      if (isTyping(e) || view.value !== 'sessions') return
       const ids = visibleIds.value
       const cur = selectedId.value ? ids.indexOf(selectedId.value) : -1
       const sel = selectedId.value ? rows.value.get(selectedId.value) : undefined
@@ -89,6 +106,9 @@ function useKeyboard() {
         case 'p':
           if (sel) void setMeta(sel, { pinned: !sel.pinned })
           break
+        case 'x':
+          if (sel) toggleChecked(sel.sessionId)
+          break
       }
     }
     window.addEventListener('keydown', onKey)
@@ -115,8 +135,14 @@ function App() {
     <div class={`app${drawerId.value ? ' with-drawer' : ''}`}>
       <Header />
       <main class="main">
-        <SearchResults />
-        <SessionTable />
+        {view.value === 'usage' ? (
+          <UsageView />
+        ) : (
+          <>
+            <SearchResults />
+            <SessionTable />
+          </>
+        )}
       </main>
       <Drawer />
       <LaunchConfirmDialog />

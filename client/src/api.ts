@@ -1,11 +1,13 @@
 import type {
   AppConfig,
+  BulkMetaRequest,
   LaunchAction,
   LaunchResult,
   SearchHit,
   SessionDetail,
   SessionRow,
   Snapshot,
+  UsageReport,
 } from '../../shared/types.ts'
 
 export class ApiError extends Error {
@@ -50,6 +52,10 @@ export const api = {
     request<{ ok: boolean; message: string }>('POST', `/api/session/${enc(id)}/open`, { target }),
   search: (q: string, limit = 50) =>
     request<{ hits: SearchHit[]; error?: string }>('GET', `/api/search?q=${enc(q)}&limit=${limit}`),
+  bulkMeta: (req: BulkMetaRequest) => request<{ updated: number }>('POST', '/api/sessions/meta', req),
+  usage: (days: number) => request<UsageReport>('GET', `/api/usage?days=${days}`),
+  /** Same-origin download, so the session cookie goes with it. */
+  exportMarkdownUrl: (id: string) => `/api/session/${enc(id)}/export.md`,
   setConfig: (patch: Partial<AppConfig>) => request<AppConfig>('PUT', '/api/config', patch),
   hooks: () => request<{ installed: boolean; settingsPath: string; diff: string }>('GET', '/api/hooks'),
   installHooks: () => request<{ ok: boolean; message: string; backupPath?: string }>('POST', '/api/hooks/install', {}),

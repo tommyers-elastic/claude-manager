@@ -131,6 +131,14 @@ function Actions({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
       <button class="btn" onClick={() => api.open(r.sessionId, 'transcript').then((x) => showToast(x.message)).catch((e: Error) => showToast(e.message))}>
         Reveal transcript
       </button>
+      <a
+        class="btn"
+        href={api.exportMarkdownUrl(r.sessionId)}
+        download
+        title="Download the conversation as Markdown, with secrets redacted"
+      >
+        Export Markdown
+      </a>
       <button class="btn" aria-pressed={r.pinned} onClick={() => setMeta(r, { pinned: !r.pinned })}>
         {r.pinned ? 'Unpin' : 'Pin'}
       </button>

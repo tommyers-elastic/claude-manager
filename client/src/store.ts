@@ -445,3 +445,57 @@ export const allDirs = computed(() => {
   }
   return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)
 })
+
+// ---------------------------------------------------------------------------
+// View (reflected in the URL hash so a reload keeps it)
+
+export type View = 'sessions' | 'usage'
+const viewFromHash = (): View => (location.hash === '#usage' ? 'usage' : 'sessions')
+export const view = signal<View>(typeof location === 'undefined' ? 'sessions' : viewFromHash())
+if (typeof window !== 'undefined') {
+  const sync = () => (view.value = viewFromHash())
+  window.addEventListener('hashchange', sync)
+  window.addEventListener('popstate', sync)
+  effect(() => {
+    const v = view.value
+    if (viewFromHash() === v) return
+    history.pushState(null, '', v === 'usage' ? '#usage' : location.pathname + location.search)
+  })
+}
+
+export const usageDays = persisted<number>('cm.usageDays', 30)
+
+// ---------------------------------------------------------------------------
+// Multi-select (checkboxes), separate from the keyboard cursor `selectedId`
+
+export const checked = signal<ReadonlySet<string>>(new Set())
+let rangeAnchor: string | null = null
+
+/** Toggle one id; with `range`, apply the clicked row's new state from the last anchor to it. */
+export function toggleChecked(id: string, range = false) {
+  const next = new Set(checked.value)
+  const on = !next.has(id)
+  const ids = visibleIds.value
+  const a = range && rangeAnchor ? ids.indexOf(rangeAnchor) : -1
+  const b = ids.indexOf(id)
+  if (a >= 0 && b >= 0) {
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) on ? next.add(ids[i]) : next.delete(ids[i])
+  } else {
+    on ? next.add(id) : next.delete(id)
+  }
+  rangeAnchor = id
+  checked.value = next
+}
+
+export function setChecked(ids: Iterable<string>) {
+  checked.value = new Set(ids)
+  rangeAnchor = null
+}
+
+// Drop ids whose rows have gone (transcript deleted).
+effect(() => {
+  const all = rows.value
+  const cur = checked.peek()
+  if (![...cur].some((id) => !all.has(id))) return
+  checked.value = new Set([...cur].filter((id) => all.has(id)))
+})

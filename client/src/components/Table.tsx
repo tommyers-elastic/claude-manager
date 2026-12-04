@@ -20,6 +20,7 @@ import {
   type ColumnId,
   type SortKey,
   applyPendingOrder,
+  checked,
   drawerId,
   hiddenColumns,
   home,
@@ -31,11 +32,14 @@ import {
   releaseFreeze,
   rows,
   selectedId,
+  setChecked,
   showStale,
   shownSections,
   sort,
   staleHiddenCount,
+  toggleChecked,
   usualModel,
+  visibleIds,
 } from '../store.ts'
 
 interface Column {
@@ -55,11 +59,9 @@ export function StatusBadge({ r }: { r: SessionRow }) {
   )
 }
 
-function DirCell({ r }: { r: SessionRow }) {
-  if (!r.cwd) return <span class="muted">—</span>
-  const p = shortPath(r.cwd, home.value)
-  const repo = r.repoName
-  // Keep the repo name whole; let the parent path (and any subpath) ellipsise.
+/** A cwd abbreviated with ~, the repo name kept whole and the rest left to ellipsise. */
+export function DirPath({ cwd, repo, gone }: { cwd: string; repo: string | null; gone?: boolean }) {
+  const p = shortPath(cwd, home.value)
   let body: JSX.Element = <span class="dir-head">{p}</span>
   const i = repo ? p.lastIndexOf('/' + repo) : -1
   if (repo && i >= 0) {
@@ -72,9 +74,14 @@ function DirCell({ r }: { r: SessionRow }) {
       </>
     )
   }
+  return <span class={`dir-path${gone ? ' gone' : ''}`}>{body}</span>
+}
+
+function DirCell({ r }: { r: SessionRow }) {
+  if (!r.cwd) return <span class="muted">—</span>
   return (
     <span class="dir" title={r.cwd + (r.cwdExists === false ? '\n(directory no longer exists)' : '')}>
-      <span class={`dir-path${r.cwdExists === false ? ' gone' : ''}`}>{body}</span>
+      <DirPath cwd={r.cwd} repo={r.repoName} gone={r.cwdExists === false} />
       <button
         class="icon-btn copy"
         aria-label="Copy directory path"
@@ -306,6 +313,26 @@ function SortHeader({ c }: { c: Column }) {
   )
 }
 
+function SelectAll() {
+  const ids = visibleIds.value
+  const sel = checked.value
+  const n = ids.filter((id) => sel.has(id)).length
+  const all = ids.length > 0 && n === ids.length
+  return (
+    <th class="col-check">
+      <input
+        type="checkbox"
+        aria-label={all ? 'Clear selection' : 'Select all visible sessions'}
+        title={all ? 'Clear selection' : 'Select all visible'}
+        checked={all}
+        indeterminate={n > 0 && !all}
+        disabled={!ids.length}
+        onClick={() => setChecked(all ? [] : new Set([...sel, ...ids]))}
+      />
+    </th>
+  )
+}
+
 export function SessionTable() {
   const cols = COLUMNS.filter((c) => !hiddenColumns.value.includes(c.id))
   const sections = shownSections.value
@@ -337,6 +364,7 @@ export function SessionTable() {
       <table class="sessions">
         <thead>
           <tr>
+            <SelectAll />
             {cols.map((c) => (
               <SortHeader key={c.id} c={c} />
             ))}
@@ -349,7 +377,7 @@ export function SessionTable() {
             <tbody key={s.key}>
               {s.title && (
                 <tr class="group-row">
-                  <th colSpan={cols.length} scope="rowgroup">
+                  <th colSpan={cols.length + 1} scope="rowgroup">
                     {s.status ? SECTION_TITLE[s.status] : s.title}
                     <span class="muted num"> {ids.length}</span>
                   </th>
@@ -358,13 +386,21 @@ export function SessionTable() {
               {ids.map((id) => {
                 const r = all.get(id)!
                 const sel = selectedId.value === id
+                const on = checked.value.has(id)
                 return (
                   <tr
                     key={id}
                     data-id={id}
-                    class={`row${sel ? ' selected' : ''}${r.status === 'stale' ? ' dim' : ''}${r.archived ? ' archived' : ''}`}
+                    class={`row${sel ? ' selected' : ''}${on ? ' checked' : ''}${r.status === 'stale' ? ' dim' : ''}${r.archived ? ' archived' : ''}`}
                     aria-selected={sel}
-                    onClick={() => {
+                    onClick={(e) => {
+                      if (e.shiftKey) {
+                        // Shift-click selects a range instead of opening the drawer.
+                        e.preventDefault()
+                        getSelection()?.removeAllRanges()
+                        toggleChecked(id, true)
+                        return
+                      }
                       selectedId.value = id
                       drawerId.value = id
                     }}
@@ -372,6 +408,23 @@ export function SessionTable() {
                       if (e.button === 1) void setMeta(r, { pinned: !r.pinned })
                     }}
                   >
+                    <td
+                      class="col-check"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        if (e.target === e.currentTarget) toggleChecked(id, e.shiftKey)
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${displayLabel(r)}`}
+                        checked={on}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          toggleChecked(id, e.shiftKey)
+                        }}
+                      />
+                    </td>
                     {cols.map((c) => (
                       <td key={c.id} class={c.className}>
                         {c.cell(r)}

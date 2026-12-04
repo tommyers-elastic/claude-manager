@@ -74,6 +74,11 @@ export function costText(c: Cost): string {
   return prefix + usd(c.usd)
 }
 
+/** An estimated amount (learned rates, never Claude Code's own records); a lower bound when some tokens had no rate. */
+export function estUsd(n: number | null | undefined, lowerBound = false): string {
+  return n == null ? '—' : (lowerBound ? '≥$' : '~$') + usd(n)
+}
+
 export function costTitle(c: Cost): string {
   switch (c.source) {
     case 'reported':
