@@ -2,6 +2,10 @@
 
 A local dashboard of every Claude Code session on this machine, live and historical, ordered from "needs you" to oldest. Design: [docs/spec.md](docs/spec.md). What the transcripts actually contain: [docs/spike.md](docs/spike.md).
 
+## Requirements
+
+**macOS only.** It's built and tested on macOS, and the launch actions (Resume, Fork, Focus) drive iTerm2 or Terminal.app through AppleScript. Other platforms aren't supported. You also need Node 22.18+ and the `claude` CLI on `PATH`.
+
 ## Run
 
 ```sh
@@ -9,7 +13,7 @@ pnpm install
 pnpm start          # builds the client, starts on http://127.0.0.1:4777 and opens the browser
 ```
 
-The first start prints a URL with a one-time token; opening it sets a cookie, so later visits to `http://127.0.0.1:4777` just work. Needs Node 22.18+ (runs TypeScript directly) and the `claude` CLI on `PATH`.
+The first start prints a URL with a one-time token; opening it sets a cookie, so later visits to `http://127.0.0.1:4777` just work.
 
 | Env var | Default | |
 | --- | --- | --- |
@@ -37,3 +41,7 @@ The first start prints a URL with a one-time token; opening it sets a cookie, so
 - Pins, labels, notes and archive (one at a time or in bulk) live in the app database, never in Claude's files. Hiding stale sessions is a view filter. Nothing deletes transcripts.
 - Search text and Markdown exports are redacted for things that look like credentials (API keys, tokens, private keys, `user:pass`). This is pattern-based and best effort, so read an export before you share it. Search text is dropped when Claude Code deletes the transcript.
 - List exports (CSV/JSON) are built in the browser; CSV cells that a spreadsheet would run as formulas are prefixed with `'`.
+
+## License
+
+[MIT](LICENSE)
