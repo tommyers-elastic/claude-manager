@@ -100,7 +100,7 @@ function Sparkline({ d }: { d: SessionDetail }) {
   const ctx = d.row.context
   const dataMax = Math.max(...pts.map((p) => p[1]), ...d.compactions.map((c) => c.preTokens ?? 0))
   // Scale to the data: a 1M limit would flatten a session that's only used a fraction of it.
-  const limitFits = ctx.limit != null && (ctx.limitSource === 'calibrated' || ctx.limit <= dataMax * 1.35)
+  const limitFits = ctx.limit != null && (ctx.limitSource !== 'reported' || ctx.limit <= dataMax * 1.35)
   const max = Math.max(dataMax, limitFits && ctx.limit ? ctx.limit : 0, 1)
   const step = niceStep(max / 3)
   const top = Math.ceil(max / step) * step
@@ -138,7 +138,7 @@ function Sparkline({ d }: { d: SessionDetail }) {
           {limitFits && ctx.limit != null && (
             <g>
               <line class="spark-limit" x1={M.left} x2={width - M.right} y1={y(ctx.limit)} y2={y(ctx.limit)} />
-              <title>{`${limitModel} limit ${ctx.limit.toLocaleString()} (${ctx.limitSource === 'calibrated' ? 'learned from its automatic compactions' : '1M-context variant'})`}</title>
+              <title>{`${limitModel} limit ${ctx.limit.toLocaleString()} (${ctx.limitSource === 'calibrated' ? 'learned from its automatic compactions' : ctx.limitSource === 'window' ? "from Claude Code's auto-compact window" : '1M-context variant'})`}</title>
             </g>
           )}
           {d.compactions.map((c, i) => {
@@ -167,7 +167,7 @@ function Sparkline({ d }: { d: SessionDetail }) {
           <>
             {' '}
             <span class="lg-limit" /> {limitModel} limit {compact(ctx.limit)}
-            {ctx.limitSource === 'reported' ? ' (1M variant)' : ' (learned)'}
+            {ctx.limitSource === 'reported' ? ' (1M variant)' : ctx.limitSource === 'window' ? ' (auto-compact window)' : ' (learned)'}
           </>
         )}
         {!limitFits && ctx.limit != null && (

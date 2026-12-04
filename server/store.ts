@@ -2,6 +2,7 @@
 // monotonically versioned event stream for the browser.
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import type {
   AppConfig, Compaction, Context, DerivedStatus, Meta, PeekMessage, ServerEvent, SessionDetail, SessionRow,
@@ -12,6 +13,8 @@ import type { LiveEntry } from './live.ts'
 import { addTokens, emptyTokens, localDay, peekEntries, totalTokens, type SessionAcc, type SubagentAcc } from './parse.ts'
 import { Pricing, sessionCost } from './pricing.ts'
 import type { UserMeta } from './db.ts'
+import { claudeRoots } from './config.ts'
+import { COMPACT_BUFFER, readWindows, type Windows } from './window.ts'
 
 interface SubState { acc: SubagentAcc; meta: SubagentMeta | null; mtimeMs: number; path: string }
 interface HookEvent { event: string; at: string; detail?: string }
@@ -283,6 +286,16 @@ export class Store {
     return out
   }
 
+  private winCache: { at: number; w: Windows } | null = null
+
+  /** Claude Code's own auto-compact windows, re-read at most every 30 s. */
+  private windows(): Windows {
+    if (!this.winCache || Date.now() - this.winCache.at > 30_000) {
+      this.winCache = { at: Date.now(), w: readWindows(claudeRoots()[0] ?? path.join(os.homedir(), '.claude')) }
+    }
+    return this.winCache.w
+  }
+
   private context(acc: SessionAcc | null): Context {
     const compactions = acc?.compactions ?? []
     const tokens = acc?.lastContext ?? null
@@ -291,11 +304,12 @@ export class Store {
     // read from a 1M-variant marker in the session's cost record. Otherwise unknown.
     const oneM = !!(acc && model && hasOneMillion(acc, model))
     const cal = model ? this.limits().get(limitKey(model, oneM)) : undefined
-    const limit = cal ?? (oneM ? ONE_MILLION : null)
+    const win = model ? this.windows().of(model) : null
+    const limit = cal ?? (win ? win - COMPACT_BUFFER : oneM ? ONE_MILLION : null)
     return {
       tokens,
       limit,
-      limitSource: cal ? 'calibrated' : limit ? 'reported' : null,
+      limitSource: cal ? 'calibrated' : win ? 'window' : limit ? 'reported' : null,
       pct: tokens !== null && limit ? Math.min(100, (tokens / limit) * 100) : null,
       model,
       compactions: compactions.length,

@@ -10,6 +10,7 @@ import { cleanEnv } from './launcher.ts'
 import { applyEntry, emptyTokens, isHumanPrompt, newSessionAcc, splitLines } from './parse.ts'
 import { fit, Pricing, sessionCost } from './pricing.ts'
 import { parseQuery } from './search.ts'
+import { findWindows, settingsWindow } from './window.ts'
 import { hasOneMillion, limitKey, shellQuote, trendOf } from './store.ts'
 import { redact } from './indexer.ts'
 
@@ -278,4 +279,21 @@ test('1M variant is read from the cost record, never assumed', () => {
   assert.equal(hasOneMillion(acc, 'claude-opus-5-5'), false)
   assert.equal(hasOneMillion({ costState: null } as any, 'claude-sonnet-5-5'), false)
   assert.equal(limitKey('claude-sonnet-5-5', true), 'claude-sonnet-5-5[1m]')
+})
+
+test('auto-compact windows are found by shape, not by flag name', () => {
+  const flags = {
+    some_renamed_flag: { windows: { 'claude-fable-5-2': 400000, 'claude-opus-5-5': 400000, default: 400000 }, hostPercent: 92 },
+    unrelated: { windows: { desktop: 3, mobile: 4 } },
+    other: { enabled: true },
+    sizes: { windows: { 'claude-x': 12 } },
+  }
+  const w = findWindows(flags)
+  assert.equal(w.get('claude-fable-5-2'), 400000)
+  assert.equal(w.get('claude-x'), undefined)
+  assert.equal(w.get('desktop'), undefined)
+  assert.equal(findWindows(null).size, 0)
+  assert.equal(settingsWindow({ autoCompactWindow: 250000 }, 'claude-a'), 250000)
+  assert.equal(settingsWindow({ modelSettings: { 'claude-a': { autoCompactWindow: 300000 } }, autoCompactWindow: 250000 }, 'claude-a'), 300000)
+  assert.equal(settingsWindow({ autoCompactWindow: 'auto' }, 'claude-a'), null)
 })

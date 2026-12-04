@@ -143,7 +143,9 @@ export function ContextBar({ r, wide }: { r: SessionRow; wide?: boolean }) {
     c.limit != null
       ? c.limitSource === 'reported'
         ? `Limit ${c.limit.toLocaleString()}: this session ran the 1M-context variant.`
-        : `Limit ${c.limit.toLocaleString()}, learned from this model's automatic compactions.`
+        : c.limitSource === 'window'
+          ? `Compacts at about ${c.limit.toLocaleString()}: Claude Code's auto-compact window for this model, less its 33k buffer.`
+          : `Limit ${c.limit.toLocaleString()}, learned from this model's automatic compactions.`
       : "Limit unknown: it's learned once this model auto-compacts.",
     c.compactions
       ? `Compacted ${c.compactions} time${c.compactions === 1 ? '' : 's'}${c.lastCompactedAt ? `, last ${exactTime(c.lastCompactedAt)}` : ''}`

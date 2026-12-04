@@ -73,7 +73,7 @@ export interface Context {
   tokens: number | null
   /** Effective limit used for pct, and where it came from. */
   limit: number | null
-  limitSource: 'calibrated' | 'reported' | null
+  limitSource: 'calibrated' | 'window' | 'reported' | null
   pct: number | null
   /** The model whose limit this is: the one in use at the latest request. */
   model: string | null
