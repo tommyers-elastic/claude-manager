@@ -135,7 +135,7 @@ export class Worktrees {
       })
       repos.push({ mainRoot, name, worktrees })
     }
-    this.known = known
+    for (const p of known) this.known.add(p)
     const goneSessions = rows
       .filter((r) => r.cwd && r.cwdExists === false)
       .map((r) => ({ sessionId: r.sessionId, label: r.userLabel ?? r.label, cwd: r.cwd!, lastActivityAt: r.lastActivityAt }))
@@ -159,10 +159,11 @@ export class Worktrees {
       if (!r.ok) continue
       for (const w of parseWorktreeList(r.out).slice(1)) out.push({ path: w.path, name: path.basename(w.path), branch: w.branch })
     }
+    for (const w of out) this.known.add(w.path)
     return out
   }
 
-  /** Status of one worktree. Only paths from the last report are accepted. */
+  /** Status of one worktree. Only worktree paths git has listed are accepted. */
   async status(p: string): Promise<WorktreeStatus | null> {
     if (!this.known.has(p)) return null
     if (!fs.existsSync(p)) return { path: p, changed: 0, untracked: 0, ahead: null, behind: null, upstream: null, error: 'Directory no longer exists' }
