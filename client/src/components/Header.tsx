@@ -534,7 +534,7 @@ export function Toolbar() {
 }
 
 /** App mark: a radar that has just swept past a session. Static markup, no user data. */
-const LOGO = logoSvg('lg', true, 34)
+const LOGO = logoSvg('lg', true, 44)
 export function Logo() {
   return <span class="logo" aria-hidden="true" dangerouslySetInnerHTML={{ __html: LOGO }} />
 }
