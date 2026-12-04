@@ -75,12 +75,20 @@ export function loadToken(): string {
   return t
 }
 
+/** Terminal to open when the user hasn't chosen one: iTerm2 if it's installed, else Terminal.app. */
+export function defaultTerminal(exists: (p: string) => boolean = fs.existsSync): AppConfig['terminal'] {
+  const found = ['/Applications/iTerm.app', path.join(os.homedir(), 'Applications', 'iTerm.app')].some((p) => exists(p))
+  return found ? 'iterm' : 'terminal'
+}
+
 export function loadConfig(): AppConfig {
+  const base: AppConfig = { ...DEFAULT_CONFIG, terminal: defaultTerminal() }
   try {
     const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'))
-    return sanitizeConfig({ ...DEFAULT_CONFIG, ...raw, seedPrices: { ...DEFAULT_CONFIG.seedPrices, ...(raw?.seedPrices ?? {}) } })
+    // A saved choice always wins; the default above only applies when there isn't one.
+    return sanitizeConfig({ ...base, ...raw, seedPrices: { ...DEFAULT_CONFIG.seedPrices, ...(raw?.seedPrices ?? {}) } }, base)
   } catch {
-    return structuredClone(DEFAULT_CONFIG)
+    return structuredClone(base)
   }
 }
 

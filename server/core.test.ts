@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { defaultTerminal } from './config.ts'
 import { applyEntry, emptyTokens, isHumanPrompt, newSessionAcc, splitLines } from './parse.ts'
 import { fit, Pricing, sessionCost } from './pricing.ts'
 import { parseQuery } from './search.ts'
@@ -240,4 +241,10 @@ test('worktrees: git output parses; repo root is the nearest .git', async () => 
   const st = parseStatus('/x', '# branch.oid abc\n# branch.head feat\n# branch.upstream origin/feat\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b f.ts\n? new.txt\n? b.txt\n')
   assert.deepEqual(st, { path: '/x', changed: 1, untracked: 2, ahead: 2, behind: 1, upstream: 'origin/feat' })
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('First-run terminal is iTerm2 when installed, otherwise Terminal.app', () => {
+  assert.equal(defaultTerminal(() => true), 'iterm')
+  assert.equal(defaultTerminal(() => false), 'terminal')
+  assert.equal(defaultTerminal((p) => p.endsWith('/Applications/iTerm.app') && p.startsWith(os.homedir())), 'iterm')
 })
