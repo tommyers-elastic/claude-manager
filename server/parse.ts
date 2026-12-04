@@ -53,7 +53,7 @@ export interface PendingAgentCall {
 }
 
 export interface SessionAcc {
-  v: 8
+  v: 9
   sessionId: string
   cwd: string | null
   gitBranch: string | null
@@ -65,6 +65,8 @@ export interface SessionAcc {
   aiTitle: string | null
   firstPrompt: string | null
   lastPrompt: string | null
+  /** The latest thing Claude said (collapsed, capped): "what is it doing". */
+  lastAssistant: string | null
   summary: string | null
   firstAt: string | null
   lastAt: string | null
@@ -95,8 +97,8 @@ export interface SessionAcc {
 
 export function newSessionAcc(sessionId: string): SessionAcc {
   return {
-    v: 8, sessionId, cwd: null, gitBranch: null, version: null, entrypoint: null, isBackground: false,
-    customTitle: null, agentName: null, aiTitle: null, firstPrompt: null, lastPrompt: null, summary: null,
+    v: 9, sessionId, cwd: null, gitBranch: null, version: null, entrypoint: null, isBackground: false,
+    customTitle: null, agentName: null, aiTitle: null, firstPrompt: null, lastPrompt: null, lastAssistant: null, summary: null,
     firstAt: null, lastAt: null, humanPrompts: 0, assistantMessages: 0, toolCalls: 0,
     tokensByModel: {}, lastModel: null, lastContext: null, lastContextModel: null, contextSeries: [],
     compactions: [], afterCompact: false, costState: null, pr: null, continuedIn: null, permissionMode: null,
@@ -284,6 +286,7 @@ export function applyEntry(acc: SessionAcc, e: Record<string, any>, sink?: Parse
       for (const b of content) {
         if (b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
           sink?.text?.({ uuid: str(e.uuid), role: 'assistant', at, text: b.text })
+          acc.lastAssistant = cap(b.text, 300)
         } else if (b?.type === 'tool_use') {
           acc.toolCalls++
           const name = str(b.name) ?? 'tool'

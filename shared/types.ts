@@ -103,6 +103,10 @@ export interface SessionRow {
   labelSource: 'custom' | 'agent' | 'ai' | 'prompt' | 'live' | 'id'
   firstPrompt: string | null
   summary: string | null
+  /** The latest thing Claude said, collapsed to one line (capped). */
+  lastMessage: string | null
+  /** Linked git worktrees this session (or its subagents) read or edited files in, most-used first. */
+  worktrees: SessionWorktree[]
 
   status: DerivedStatus
   liveStatus: LiveStatus | null
@@ -140,6 +144,14 @@ export interface SessionRow {
   archived: boolean
   userLabel: string | null
   notes: string | null
+}
+
+export interface SessionWorktree {
+  name: string
+  path: string
+  branch: string | null
+  /** Files touched there: ranks which worktree the session mostly worked in. */
+  files: number
 }
 
 export interface PeekMessage {

@@ -145,6 +145,23 @@ export class Worktrees {
     return report
   }
 
+  /**
+   * Just the linked worktrees of every known repository (cheap: one
+   * `git worktree list` per repository), for tagging session rows.
+   */
+  async linked(): Promise<{ path: string; name: string; branch: string | null }[]> {
+    const mains = new Set<string>()
+    for (const r of this.rows()) if (r.repoRoot && SAFE_PATH.test(r.repoRoot)) mains.add(r.repoRoot)
+    const out: { path: string; name: string; branch: string | null }[] = []
+    for (const m of mains) {
+      if (!fs.existsSync(m)) continue
+      const r = await git(m, ['worktree', 'list', '--porcelain'], 10_000)
+      if (!r.ok) continue
+      for (const w of parseWorktreeList(r.out).slice(1)) out.push({ path: w.path, name: path.basename(w.path), branch: w.branch })
+    }
+    return out
+  }
+
   /** Status of one worktree. Only paths from the last report are accepted. */
   async status(p: string): Promise<WorktreeStatus | null> {
     if (!this.known.has(p)) return null

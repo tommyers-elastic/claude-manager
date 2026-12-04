@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type {
   AppConfig, Compaction, Context, DerivedStatus, Meta, PeekMessage, ServerEvent, SessionDetail, SessionRow,
-  Subagent, SubagentCounts, SubagentStatus, TokenTotals, UsageBucket, UsageReport,
+  Subagent, SubagentCounts, SessionWorktree, SubagentStatus, TokenTotals, UsageBucket, UsageReport,
 } from '../shared/types.ts'
 import type { SubagentMeta } from './indexer.ts'
 import type { LiveEntry } from './live.ts'
@@ -412,6 +412,8 @@ export class Store {
       labelSource,
       firstPrompt: acc?.firstPrompt ?? null,
       summary: acc?.summary ?? null,
+      lastMessage: acc?.lastAssistant ?? null,
+      worktrees: this.worktreesOf(s.sessionId),
       status,
       liveStatus: live?.status ?? null,
       waitingFor: live?.status === 'waiting' ? live.waitingFor : null,
@@ -564,6 +566,31 @@ export class Store {
       heaviest: perSession.sort(heavier).slice(0, 15),
       oldestTranscriptAt: this.fullMeta().oldestTranscriptAt,
     }
+  }
+
+  // ---- worktrees
+
+  private linkedWorktrees: { path: string; name: string; branch: string | null }[] = []
+
+  /** Linked worktrees of known repositories (from git); rows are rebuilt when they change. */
+  setWorktrees(list: { path: string; name: string; branch: string | null }[]) {
+    const sorted = [...list].sort((a, b) => b.path.length - a.path.length) // deepest first
+    if (JSON.stringify(sorted) === JSON.stringify(this.linkedWorktrees)) return
+    this.linkedWorktrees = sorted
+    this.touchAll()
+  }
+
+  private worktreesOf(sessionId: string): SessionWorktree[] {
+    if (!this.linkedWorktrees.length) return []
+    const counts = new Map<string, number>()
+    for (const f of this.filesTouched(sessionId)) {
+      const w = this.linkedWorktrees.find((x) => f.startsWith(x.path + '/'))
+      if (w) counts.set(w.path, (counts.get(w.path) ?? 0) + 1)
+    }
+    return this.linkedWorktrees
+      .filter((w) => counts.has(w.path))
+      .map((w) => ({ ...w, files: counts.get(w.path)! }))
+      .sort((a, b) => b.files - a.files)
   }
 
   /** Files the session wrote or edited (absolute paths, most recent last). */

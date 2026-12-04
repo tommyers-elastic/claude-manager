@@ -233,6 +233,10 @@ server.listen(PORT, HOST, async () => {
   const t0 = Date.now()
   await poll()
   await indexer.start()
+  // Linked worktrees, for the worktree chip on session rows.
+  const refreshWorktrees = () => worktrees.linked().then((l) => store.setWorktrees(l)).catch((e) => console.error('[worktrees]', e))
+  void refreshWorktrees()
+  setInterval(refreshWorktrees, 60_000).unref()
   store.flush()
   store.ready = true // only alert on changes from here on
   console.log(`Indexed in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
