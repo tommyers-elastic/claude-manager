@@ -1,46 +1,81 @@
 # Claude Manager
 
-A local dashboard of every Claude Code session on this machine, live and historical, ordered from "needs you" to oldest. Design: [docs/spec.md](docs/spec.md). What the transcripts actually contain: [docs/spike.md](docs/spike.md).
+A local dashboard for every Claude Code session on your machine: what's running, what's waiting on you, what it's costing, and how full each context window is. Pick any session back up with one click.
+
+![Sessions grouped by what needs attention](docs/screenshots/list.png)
+
+## What it does
+
+**See everything at a glance**
+- Sessions grouped as **Needs you**, **Working**, **Idle** and **Recent**, updating live while a tab is open.
+- A **context sparkline** per session on top of a gauge showing how full the window is. Each drop is a compaction, and the line turns amber then red as it nears the limit.
+- Model, subagent count, cost and last activity per row, plus branch, worktree and PR chips.
+
+**Find and organise**
+- Full-text search across your transcripts, filters by status, project, model and time, and a sidebar with a count per status.
+- Pin, label, add notes, and archive sessions (individually or in bulk). These live in the app's own database and never touch Claude's files.
+- Export a session as Markdown, or the list as CSV/JSON.
+
+**Dig into one session**
+
+<p align="center">
+<img src="docs/screenshots/flyout.png" alt="Session flyout" width="400">
+</p>
+
+- A flyout with tabs for **Overview** (what Claude last said, pull requests, first prompt), **Activity** (the conversation, tool calls grouped), **Subagents**, **Files** and **Details** (context chart with compactions and token and cost breakdown).
+- **Resume** or **Fork** a session in iTerm2 or Terminal.app, or **Focus** the terminal it's already running in.
+
+**Pull requests**
+- Every PR a session opened or linked, shown on the row and in the flyout.
+- If the [GitHub CLI](https://cli.github.com) is installed and signed in (`gh auth login`), PRs also show their title and whether they're open, draft, merged or closed. Without it you just get the plain links. It never asks you to sign in and fails silently.
+
+**Cost and usage**
+- Cost per session, and a Usage view with tokens and estimated spend per day, model, project and session.
+- Prices are learned from Claude Code's own cost records, so nothing is hard-coded and new models just work.
+
+**Worktrees**
+- Every git worktree your sessions have used, with branch, dirty state and which sessions touched it. Stale ones are flagged, and "Copy remove" gives you the `git worktree remove` command to run yourself.
+
+**Notifications**
+- Optional browser notifications when a session needs you or its context passes a threshold.
+
+Light and dark themes follow your system.
 
 ## Requirements
 
-**macOS only.** It's built and tested on macOS, and the launch actions (Resume, Fork, Focus) drive iTerm2 or Terminal.app through AppleScript. Other platforms aren't supported. You also need Node 22.18+ and the `claude` CLI on `PATH`.
+- **macOS only.** Resume, Fork and Focus drive iTerm2 or Terminal.app through AppleScript. Other platforms aren't supported.
+- Node 22.18+
+- The `claude` CLI on your `PATH`
+- Optional: the `gh` CLI, signed in, for richer PR details
 
 ## Run
 
 ```sh
 pnpm install
-pnpm start          # builds the client, starts on http://127.0.0.1:4777 and opens the browser
+pnpm start          # builds the client, serves http://127.0.0.1:4777 and opens it
 ```
 
-The first start prints a URL with a one-time token; opening it sets a cookie, so later visits to `http://127.0.0.1:4777` just work.
+The first start prints a URL with a one-time token. Opening it sets a cookie, so later visits to `http://127.0.0.1:4777` just work.
 
 | Env var | Default | |
 | --- | --- | --- |
-| `CLAUDE_MANAGER_PORT` | `4777` | Hook URLs include the port: reinstall hooks if you change it. |
-| `CLAUDE_MANAGER_DIR` | `~/.claude-manager` | App data: index, token, config, backups. Owner-only. |
+| `CLAUDE_MANAGER_PORT` | `4777` | Hook URLs include the port, so reinstall hooks if you change it. |
+| `CLAUDE_MANAGER_DIR` | `~/.claude-manager` | App data: index, token, config, backups. |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config root(s), `:`-separated. |
 
-`pnpm test` runs the tests for the tricky parts (usage de-duplication, partial lines, cost composition, rate learning, hook installer round trip, incremental indexing). `pnpm typecheck` checks both halves.
-
-## Where the data comes from
-
-- **Live status**: `claude agents --json --all`, polled every 2.5 s while a tab is open (never otherwise), plus instantly on hook events.
-- **Everything else**: transcripts under `~/.claude/projects`, read incrementally (only appended bytes) and cached in SQLite.
-- **Costs**: Claude Code records its own cost at each session exit (`cost-state`). That number is shown as-is (`$`). Tokens after it are priced with rates *learned from those records* (`~$`); seed prices in `config.json` are only a fallback for models never seen. A model with no rate shows `≥$` (lower bound).
-- **Usage** (the Usage tab): tokens and cost per day, model, project and session. Claude Code records cost per session, not per day, so each session's days are priced with the learned rates and scaled to add up to the cost on its row. That row cost also covers requests the transcript never logs, such as compaction summaries and titles. Token counts are what the transcripts show, so they run slightly under Claude Code's own.
-- **Worktrees** (the Worktrees tab): `git worktree list` for every repository a session ran in, plus `git status` per worktree (about 2 s each in a large repo, so a few run at a time). Sessions start in the main checkout and agents manage worktrees, so a session counts as using a worktree if it or its subagents read or edited files there; shell-only use isn't seen. A linked worktree with no such session within the stale threshold is marked stale. Git runs with `GIT_OPTIONAL_LOCKS=0` and fsmonitor off, so it neither rewrites the index nor runs anything from a repository's config. The app never removes a worktree: it copies the `git worktree remove` command for you, which git refuses while there are uncommitted changes.
-- **Context %**: latest request's input + cache tokens, against a per-model limit learned from automatic compactions. Idle compactions don't count. Until a model has been seen auto-compacting, the limit is assumed (shown with `?`).
+`pnpm test` runs the tests, `pnpm typecheck` checks both halves.
 
 ## Safety
 
-- Read-only on Claude's files. The one exception is **Settings → Hooks**, which shows a diff, backs up `~/.claude/settings.json` to `~/.claude-manager/backups/`, appends its own HTTP hook entries next to yours, and verifies the result. Uninstall removes only its entries (identified by URL).
-- Hooks are observe-only: an empty 200 response, a 3 s timeout, and they fail open if the app isn't running.
-- Server binds to `127.0.0.1`, checks `Host` (DNS rebinding), needs the token cookie, and refuses cross-origin or non-JSON writes. Strict CSP. The hook endpoint has its own token, which can do nothing but post events.
-- Launch actions accept only a session id and an action. The server resolves the directory and command itself, quotes everything, and passes it to AppleScript as an argument. A session that is open elsewhere is never resumed: you get Focus or Fork (`--fork-session`). Focus selects the session's tmux pane if it is in tmux, then raises the iTerm2 or Terminal tab by tty.
-- Pins, labels, notes and archive (one at a time or in bulk) live in the app database, never in Claude's files. Hiding stale sessions is a view filter. Nothing deletes transcripts.
-- Search text and Markdown exports are redacted for things that look like credentials (API keys, tokens, private keys, `user:pass`). This is pattern-based and best effort, so read an export before you share it. Search text is dropped when Claude Code deletes the transcript.
-- List exports (CSV/JSON) are built in the browser; CSV cells that a spreadsheet would run as formulas are prefixed with `'`.
+- **Read-only on Claude's files.** The one exception is the optional **Settings → Hooks** install, which shows a diff, backs up your `settings.json` first, and adds only its own entries (uninstall removes only those). The hooks are observe-only and fail open.
+- **Local only.** It binds to `127.0.0.1`, needs a token cookie, checks the `Host` header, refuses cross-origin writes, and sends a strict CSP.
+- **Nothing is deleted.** It never removes transcripts or worktrees.
+- **Careful launching.** Actions take only a session id; the server works out the directory and command itself. A session that's open elsewhere is never resumed in a second place: you get Focus or Fork.
+- Search text and Markdown exports are redacted for things that look like credentials. That's best effort, so read an export before sharing it.
+
+## Design notes
+
+For the curious: [docs/spec.md](docs/spec.md) and [docs/spike.md](docs/spike.md).
 
 ## License
 
