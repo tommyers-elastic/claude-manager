@@ -12,7 +12,7 @@ import {
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const AGENT_RE = /^agent-([A-Za-z0-9_-]{1,64})\.jsonl$/
 const CHUNK = 4 * 1024 * 1024
-const SESSION_ACC_V = 4
+const SESSION_ACC_V = 5
 const SUB_ACC_V = 2
 
 export interface SubagentMeta {
@@ -243,7 +243,12 @@ export class Indexer {
       return
     }
     const row = this.rows.get(f.path)
-    const unchanged = row && row.size === f.size && row.mtime_ms === f.mtimeMs
+    const isMain = f.agentId === null
+    const rowVersionOk = (r: FileRow) => {
+      try { return JSON.parse(r.state)?.v === (isMain ? SESSION_ACC_V : SUB_ACC_V) } catch { return false }
+    }
+    // "Unchanged" only counts if the cached state came from this parser version.
+    const unchanged = row && row.size === f.size && row.mtime_ms === f.mtimeMs && rowVersionOk(row)
     if (unchanged) {
       // Subagent meta.json may change without the transcript changing.
       if (fromWatch && f.agentId) this.emitCached(f, row)
@@ -252,7 +257,6 @@ export class Indexer {
 
     let acc: any = null
     let offset = 0
-    const isMain = f.agentId === null
     if (row) {
       try { acc = JSON.parse(row.state) } catch { acc = null }
       offset = row.offset

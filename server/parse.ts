@@ -53,7 +53,7 @@ export interface PendingAgentCall {
 }
 
 export interface SessionAcc {
-  v: 4
+  v: 5
   sessionId: string
   cwd: string | null
   gitBranch: string | null
@@ -95,7 +95,7 @@ export interface SessionAcc {
 
 export function newSessionAcc(sessionId: string): SessionAcc {
   return {
-    v: 4, sessionId, cwd: null, gitBranch: null, version: null, entrypoint: null, isBackground: false,
+    v: 5, sessionId, cwd: null, gitBranch: null, version: null, entrypoint: null, isBackground: false,
     customTitle: null, agentName: null, aiTitle: null, firstPrompt: null, lastPrompt: null, summary: null,
     firstAt: null, lastAt: null, humanPrompts: 0, assistantMessages: 0, toolCalls: 0,
     tokensByModel: {}, lastModel: null, lastContext: null, lastContextModel: null, contextSeries: [],
@@ -374,7 +374,8 @@ export function applyEntry(acc: SessionAcc, e: Record<string, any>, sink?: Parse
         }
       }
       acc.costState = {
-        totalCostUSD: e.totalCostUSD, at, modelUsage: mu, requestsSeen: acc.requests,
+        // cost-state entries carry no timestamp: use the last entry's time before it.
+        totalCostUSD: e.totalCostUSD, at: at ?? acc.lastAt, modelUsage: mu, requestsSeen: acc.requests,
         mainTokensAt: structuredClone(acc.tokensByModel),
       }
       return

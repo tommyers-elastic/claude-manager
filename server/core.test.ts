@@ -90,6 +90,11 @@ test('session cost: reported total is used while current, then extended by later
   const later = sessionCost(p, { costState: cs, requests: 4, mainByModel: { m: t(3_000_000) }, subagents: [] })
   assert.equal(later.source, 'estimated')
   assert.equal(later.usd, 7) // $5 reported + 2M tokens at $1/M
+  // Subagents are already inside the reported total unless they started after it.
+  const sub = { firstAt: '2025-12-31T00:00:00Z', byModel: { m: t(1_000_000) } }
+  assert.equal(sessionCost(p, { costState: cs, requests: 3, mainByModel: { m: t(1_000_000) }, subagents: [sub] }).usd, 5)
+  const lateSub = { firstAt: '2026-01-02T00:00:00Z', byModel: { m: t(1_000_000) } }
+  assert.equal(sessionCost(p, { costState: cs, requests: 3, mainByModel: { m: t(1_000_000) }, subagents: [lateSub] }).usd, 6)
   const unknown = sessionCost(p, { costState: null, requests: 1, mainByModel: { other: t(10) }, subagents: [] })
   assert.equal(unknown.source, 'partial')
   assert.deepEqual(unknown.unpricedModels, ['other'])
@@ -125,5 +130,41 @@ test('hook install appends next to existing hooks and uninstall restores the ori
   assert.equal(h.hooksInstalled(root, 4777, 'X'.repeat(40)), false)
   assert.equal(h.apply(root, 4777, tok, false).ok, true)
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'settings.json'), 'utf8')), original)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+// ---- indexer (on a temp tree)
+
+test('the indexer reparses unchanged files after a parser version change, and appends incrementally', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-idx-'))
+  const { Db } = await import('./db.ts')
+  const { Indexer } = await import('./indexer.ts')
+  const sid = '11111111-2222-4333-8444-555555555555'
+  const proj = path.join(dir, 'projects', '-tmp-x')
+  fs.mkdirSync(proj, { recursive: true })
+  const file = path.join(proj, `${sid}.jsonl`)
+  const line = (id: string) => JSON.stringify(asst(id, '2026-01-01T00:00:00Z', { input_tokens: 1, output_tokens: 1 })) + '\n'
+  fs.writeFileSync(file, line('a') + line('a') + '{"type":"user","message":{"content":"half')
+  const db = new Db(':memory:')
+  const seen: any[] = []
+  const ev = { session: (i: any) => seen.push(i.acc), subagent() {}, removed() {}, progress() {} }
+  const ix = new Indexer(db, [dir], ev)
+  await ix.start(); ix.stop()
+  assert.equal(seen.at(-1).requests, 1)
+
+  // Completing the partial line and appending must not double count.
+  fs.appendFileSync(file, ' done"},"timestamp":"2026-01-01T00:00:01Z"}\n' + line('b'))
+  const ix2 = new Indexer(db, [dir], ev)
+  await ix2.start(); ix2.stop()
+  assert.equal(seen.at(-1).requests, 2)
+  assert.equal(seen.at(-1).humanPrompts, 1)
+
+  // Simulate state written by an older parser: it must be rebuilt, not trusted or skipped.
+  db.db.exec(`UPDATE files SET state = json_set(state, '$.v', 1)`)
+  seen.length = 0
+  const ix3 = new Indexer(db, [dir], ev)
+  await ix3.start(); ix3.stop()
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].requests, 2)
   fs.rmSync(dir, { recursive: true, force: true })
 })

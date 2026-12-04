@@ -225,8 +225,10 @@ export function sessionCost(
   },
 ): Cost {
   const { costState } = opts
+  // Subagents that started after the cost-state was written (it already
+  // includes earlier ones). Without a time we can't tell, so assume none.
   const subAfter = (at: string | null) =>
-    opts.subagents.filter((s) => !at || !s.firstAt || s.firstAt > at)
+    at ? opts.subagents.filter((s) => s.firstAt !== null && s.firstAt > at) : []
   if (costState && costState.requestsSeen === opts.requests && subAfter(costState.at).length === 0) {
     return { usd: costState.totalCostUSD, source: 'reported' }
   }
