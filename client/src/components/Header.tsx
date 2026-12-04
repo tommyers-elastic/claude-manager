@@ -534,7 +534,14 @@ export function Toolbar() {
 }
 
 /** App mark: a radar that has just swept past a session. Static markup, no user data. */
-const LOGO = logoSvg('lg', true, 44)
+const LOGO_FULL = logoSvg('lf', false)
+const LOGO_SMALL = logoSvg('ls', true)
 export function Logo() {
-  return <span class="logo" aria-hidden="true" dangerouslySetInnerHTML={{ __html: LOGO }} />
+  // The detailed mark when there's room; the simplified one in the icon-only sidebar.
+  return (
+    <span class="logo" aria-hidden="true">
+      <span class="logo-full" dangerouslySetInnerHTML={{ __html: LOGO_FULL }} />
+      <span class="logo-small" dangerouslySetInnerHTML={{ __html: LOGO_SMALL }} />
+    </span>
+  )
 }

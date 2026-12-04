@@ -270,25 +270,78 @@ kbd {
   display: block;
 }
 /* Roomy when the sidebar is expanded; the icon-only column keeps the small one. */
+.brand {
+  align-items: stretch;
+  flex: 1;
+  padding: 6px 14px 2px;
+}
+.brand .logo {
+  width: 100%;
+}
 .brand .logo svg {
   display: block;
-  width: 76px;
-  height: 76px;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+}
+.logo-small {
+  display: none;
+}
+.brand .brand-name {
+  text-align: center;
+}
+.side-head {
+  position: relative;
+}
+.side-head .collapse-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.app.collapsed .side-head .collapse-btn {
+  position: static;
 }
 .app.collapsed .brand .logo svg {
   width: 44px;
   height: 44px;
 }
+.app.collapsed .brand .logo {
+  width: auto;
+}
+.app.collapsed .logo-full {
+  display: none;
+}
+.app.collapsed .logo-small {
+  display: block;
+}
 @media (max-width: 1199px) {
+  .brand .logo {
+    width: auto;
+  }
   .brand .logo svg {
     width: 44px;
     height: 44px;
   }
+  .logo-full {
+    display: none;
+  }
+  .logo-small {
+    display: block;
+  }
 }
 @media (max-width: 1599px) {
+  .app.with-drawer .brand .logo {
+    width: auto;
+  }
   .app.with-drawer .brand .logo svg {
     width: 44px;
     height: 44px;
+  }
+  .app.with-drawer .logo-full {
+    display: none;
+  }
+  .app.with-drawer .logo-small {
+    display: block;
   }
 }
 .nav {
