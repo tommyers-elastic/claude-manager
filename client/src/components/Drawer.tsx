@@ -286,7 +286,7 @@ export function Drawer() {
             {relTime(r.lastActivityAt, now.value)} · started {exactTime(r.startedAt) || '—'}
           </dd>
           <dt>Model</dt>
-          <dd>{r.models.length ? r.models.map(shortModel).join(', ') : '—'}</dd>
+          <dd>{r.model ? [r.model, ...r.models].map(shortModel).join(', ') : '—'}</dd>
           <dt>Context</dt>
           <dd>
             <ContextBar r={r} />

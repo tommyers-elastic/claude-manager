@@ -250,7 +250,7 @@ export const filtered = computed(() => {
   for (const r of rows.value.values()) {
     if (sf.length && !sf.includes(r.status)) continue
     if (kf && r.kind !== kf && !(kf === 'interactive' && r.kind == null)) continue
-    if (mf && !r.models.includes(mf)) continue
+    if (mf && r.model !== mf && !r.models.includes(mf)) continue
     if (df && (r.repoName ?? r.cwd) !== df) continue
     if (!matchesText(r, q)) continue
     out.push(r)
@@ -398,7 +398,7 @@ export const statusCounts = computed(() => {
 
 export const allModels = computed(() => {
   const m = new Map<string, number>()
-  for (const r of rows.value.values()) for (const x of r.models) m.set(x, (m.get(x) ?? 0) + 1)
+  for (const r of rows.value.values()) for (const x of new Set([r.model, ...r.models])) if (x) m.set(x, (m.get(x) ?? 0) + 1)
   return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)
 })
 

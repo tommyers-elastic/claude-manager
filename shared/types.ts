@@ -117,7 +117,9 @@ export interface SessionRow {
   toolCallCount: number
   transcriptBytes: number
 
+  /** Latest model used by the main thread. */
   model: string | null
+  /** Every other model used (earlier main-thread models and subagents), excluding `model`. */
   models: string[]
   tokens: TokenTotals // main thread + subagents
   cost: Cost

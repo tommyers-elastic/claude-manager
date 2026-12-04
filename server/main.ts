@@ -29,7 +29,7 @@ const pricing = new Pricing()
 pricing.setSeeds(config.seedPrices)
 const store = new Store(config, pricing, db.allMeta())
 store.meta.retentionDays = readRetentionDays(primaryRoot)
-store.meta.hooksInstalled = hooks.hooksInstalled(primaryRoot, PORT)
+store.meta.hooksInstalled = hooks.hooksInstalled(primaryRoot, PORT, hookToken)
 
 const indexer = new Indexer(db, roots, {
   session: (i) => store.setSession(i),
@@ -151,7 +151,7 @@ const server = createServer({ host: HOST, port: PORT, token, hookToken, dev }, {
   hooksApply: (install) => {
     try {
       const r = hooks.apply(primaryRoot, PORT, hookToken, install)
-      store.meta.hooksInstalled = hooks.hooksInstalled(primaryRoot, PORT)
+      store.meta.hooksInstalled = hooks.hooksInstalled(primaryRoot, PORT, hookToken)
       store.emitMeta()
       return r
     } catch (e: any) {
@@ -200,7 +200,7 @@ server.listen(PORT, HOST, async () => {
   // Time moves sessions from recent to stale; re-derive periodically.
   setInterval(() => {
     store.meta.retentionDays = readRetentionDays(primaryRoot)
-    store.meta.hooksInstalled = hooks.hooksInstalled(primaryRoot, PORT)
+    store.meta.hooksInstalled = hooks.hooksInstalled(primaryRoot, PORT, hookToken)
     store.touchAll()
   }, 60_000)
 })

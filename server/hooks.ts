@@ -46,10 +46,12 @@ function readSettings(file: string): { raw: string; data: Settings } {
   return { raw, data }
 }
 
-export function hooksInstalled(root: string, port: number): boolean {
+/** Installed for every event with the current token (an old token counts as not installed). */
+export function hooksInstalled(root: string, port: number, token: string): boolean {
   try {
     const { data } = readSettings(settingsPath(root))
-    return HOOK_EVENTS.every((ev) => (data.hooks?.[ev] ?? []).some((g) => (g.hooks ?? []).some((h) => isOurs(h, port))))
+    const url = hookUrlPrefix(port) + token
+    return HOOK_EVENTS.every((ev) => (data.hooks?.[ev] ?? []).some((g) => (g.hooks ?? []).some((h) => h?.type === 'http' && h.url === url)))
   } catch {
     return false
   }

@@ -224,6 +224,9 @@ export function createServer(opts: ServerOptions, h: Handlers): http.Server {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     })
+    // Send headers now: a client that is already up to date gets no replay, and
+    // EventSource only reports "open" once the response starts.
+    res.write(': connected\n\n')
     const write = (e: unknown) => res.write(`data: ${JSON.stringify(e)}\n\n`)
     const sinceParam = url.searchParams.get('since') ?? req.headers['last-event-id']
     const since = sinceParam != null && /^\d+$/.test(String(sinceParam)) ? Number(sinceParam) : null
