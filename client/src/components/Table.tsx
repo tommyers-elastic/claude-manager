@@ -16,6 +16,7 @@ import {
   shortPath,
   tokenBreakdown,
   totalTokens,
+  upperFirst,
 } from '../format.ts'
 import {
   type ColumnId,
@@ -198,7 +199,7 @@ const isLiveStatus = (r: SessionRow) => r.status === 'needs_you' || r.status ===
 
 /** What the second line of a live row says. */
 export function subLine(r: SessionRow): { text: string; waiting: boolean } | null {
-  if (r.status === 'needs_you') return { text: r.waitingFor ? `Waiting: ${r.waitingFor}` : 'Waiting for you', waiting: true }
+  if (r.status === 'needs_you') return { text: r.waitingFor ? `Waiting: ${upperFirst(r.waitingFor)}` : 'Waiting for you', waiting: true }
   if (!isLiveStatus(r)) return null
   const t = plainLine(r.lastMessage)
   return t ? { text: t, waiting: false } : null

@@ -151,3 +151,5 @@ export function plainLine(s: string | null | undefined): string {
     .replace(/\s+/g, ' ')
     .trim()
 }
+
+export const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

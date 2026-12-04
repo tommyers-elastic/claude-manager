@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import type { PeekMessage, PrState, SessionDetail, SessionRow, WorktreeStatus } from '../../../shared/types.ts'
 import { copyWithToast, safeHttpUrl, isBackground, isLiveInteractive, primaryLabel, primaryLaunch, runLaunch, setMeta } from '../actions.ts'
 import { api } from '../api.ts'
-import { compact, exactTime, relTime, shortModel, shortPath, totalTokens } from '../format.ts'
+import { compact, exactTime, relTime, shortModel, shortPath, totalTokens, upperFirst } from '../format.ts'
 import { drawerId, drawerTab, home, now, rowChanged, rows, showToast, view, worktreeFilter } from '../store.ts'
 import { useDismiss } from './Header.tsx'
 import { Markdown } from './Markdown.tsx'
@@ -532,7 +532,7 @@ function Overview({ r }: { r: SessionRow }) {
         <div class="callout" role="status">
           <div>
             <strong>Waiting for you</strong>
-            {r.waitingFor ?? 'Open its terminal to answer.'}
+            {r.waitingFor ? upperFirst(r.waitingFor) : 'Open its terminal to answer.'}
           </div>
         </div>
       )}
