@@ -382,7 +382,7 @@ kbd {
     display: none;
   }
 }
-.app.collapsed .brand span {
+.app.collapsed .brand .brand-name {
   display: none;
 }
 
@@ -401,7 +401,7 @@ kbd {
   gap: 8px;
 }
 @media (max-width: 1199px) {
-  .brand span,
+  .brand .brand-name,
   .sidebar .collapse-btn {
     display: none;
   }
@@ -2408,7 +2408,7 @@ mark {
   .app.with-drawer .sidebar .nav-title,
   .app.with-drawer .sidebar .nav-count:not(.hot),
   .app.with-drawer .side-foot .hide-collapsed,
-  .app.with-drawer .brand span,
+  .app.with-drawer .brand .brand-name,
   .app.with-drawer .sidebar .collapse-btn {
     display: none;
   }

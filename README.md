@@ -80,3 +80,5 @@ For the curious: [docs/spec.md](docs/spec.md) and [docs/spike.md](docs/spike.md)
 ## License
 
 [MIT](LICENSE)
+
+An unofficial tool, not affiliated with or endorsed by Anthropic. The Claude symbol in the logo is from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Claude_AI_symbol.svg) (CC0) and remains Anthropic's trademark.

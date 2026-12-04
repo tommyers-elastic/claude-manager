@@ -1,4 +1,5 @@
 import type { RefObject } from 'preact'
+import { logoSvg } from '../logo.ts'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { AppConfig, SessionRow } from '../../../shared/types.ts'
 import { bulkMeta, exportRows } from '../actions.ts'
@@ -532,15 +533,8 @@ export function Toolbar() {
   )
 }
 
-/** App mark: a stack of sessions, the top one flagged. Original artwork. */
+/** App mark: a radar that has just swept past a session. Static markup, no user data. */
+const LOGO = logoSvg('lg', true, 34)
 export function Logo() {
-  return (
-    <svg class="logo" width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="8" fill="var(--brand)" />
-      <rect x="8" y="9" width="11" height="3" rx="1.5" fill="var(--brand-ink)" />
-      <circle cx="23.5" cy="10.5" r="2.5" fill="var(--brand-ink)" />
-      <rect x="8" y="15" width="16" height="3" rx="1.5" fill="var(--brand-ink)" opacity="0.75" />
-      <rect x="8" y="21" width="13" height="3" rx="1.5" fill="var(--brand-ink)" opacity="0.5" />
-    </svg>
-  )
+  return <span class="logo" aria-hidden="true" dangerouslySetInnerHTML={{ __html: LOGO }} />
 }

@@ -3,6 +3,7 @@ import { render } from 'preact'
 import { useEffect } from 'preact/hooks'
 import { launchConfirm, primaryLaunch, setMeta } from './actions.ts'
 import { Drawer } from './components/Drawer.tsx'
+import { logoSvg } from './logo.ts'
 import { HooksModal, LaunchConfirmDialog, Toast, hooksModal } from './components/Dialogs.tsx'
 import { BulkBar, Toolbar } from './components/Header.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
@@ -35,39 +36,31 @@ effect(() => {
   if (n === lastFavicon) return
   lastFavicon = n
   const c = document.createElement('canvas')
-  c.width = c.height = 32
+  c.width = c.height = 64
   const g = c.getContext('2d')
   if (!g) return
-  // Same mark as the header logo.
-  g.fillStyle = '#c4673f'
-  g.beginPath()
-  g.roundRect(0, 0, 32, 32, 8)
-  g.fill()
-  g.fillStyle = '#fbf3ea'
-  for (const [x, y, w, a] of [[8, 9, 11, 1], [8, 15, 16, 0.75], [8, 21, 13, 0.5]] as const) {
-    g.globalAlpha = a
-    g.beginPath()
-    g.roundRect(x, y, w, 3, 1.5)
-    g.fill()
+  const img = new Image()
+  img.onload = () => {
+    g.clearRect(0, 0, 64, 64)
+    g.drawImage(img, 0, 0, 64, 64)
+    if (n) {
+      g.fillStyle = '#e0a000'
+      g.strokeStyle = '#ffffff'
+      g.lineWidth = 3
+      g.beginPath()
+      g.arc(46, 18, 16, 0, Math.PI * 2)
+      g.stroke()
+      g.fill()
+      g.fillStyle = '#1a1a1a'
+      g.font = 'bold 22px system-ui, sans-serif'
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      g.fillText(n > 9 ? '9+' : String(n), 46, 19)
+    }
+    const link = document.getElementById('favicon') as HTMLLinkElement | null
+    if (link) link.href = c.toDataURL('image/png')
   }
-  g.globalAlpha = 1
-  g.beginPath()
-  g.arc(23.5, 10.5, 2.5, 0, Math.PI * 2)
-  g.fill()
-  if (n) {
-    g.fillStyle = '#e0a000'
-    g.strokeStyle = '#ffffff'
-    g.lineWidth = 2
-    g.beginPath()
-    g.arc(24, 8, 8, 0, Math.PI * 2)
-    g.stroke()
-    g.fill()
-    g.fillStyle = '#1a1a1a'
-    g.font = 'bold 11px system-ui, sans-serif'
-    g.fillText(n > 9 ? '9+' : String(n), 24, 8.5)
-  }
-  const link = document.getElementById('favicon') as HTMLLinkElement | null
-  if (link) link.href = c.toDataURL('image/png')
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(logoSvg('fv', true, 64))}`
 })
 
 function isTyping(e: KeyboardEvent) {
