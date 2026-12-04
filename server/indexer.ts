@@ -13,8 +13,8 @@ import {
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const AGENT_RE = /^agent-([A-Za-z0-9_-]{1,64})\.jsonl$/
 const CHUNK = 4 * 1024 * 1024
-const SESSION_ACC_V = 7
-const SUB_ACC_V = 2
+const SESSION_ACC_V = 8
+const SUB_ACC_V = 3
 
 export interface SubagentMeta {
   agentType: string | null
@@ -44,7 +44,12 @@ const SECRET_PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
   /\b(?:bearer|token|apikey|api_key|password|passwd|secret)\s*[:=]\s*["']?[A-Za-z0-9_\-./+=]{12,}/gi,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWT
+  /(?<=(?:^|[\s'"=])(?:-u|--user)(?:\s+|=)['"]?)[^\s:'"$]+:[^\s'"]+/g, // curl -u user:pass
+  /(?<=[a-z][a-z0-9+.-]*:\/\/)[^\s/:@'"]+:[^\s/@'"]+(?=@)/gi, // scheme://user:pass@host
 ]
+/** Bump when SECRET_PATTERNS change: text indexed under older patterns is rebuilt. */
+export const REDACT_VERSION = '3'
+
 export function redact(text: string): string {
   let t = text
   for (const re of SECRET_PATTERNS) t = t.replace(re, '[redacted]')

@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { DB_PATH } from './config.ts'
 
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
 
 export interface FileRow {
   path: string
@@ -68,12 +68,26 @@ export class Db {
         tokenize = 'porter unicode61'
       );
     `)
-    // v2: file fingerprints (the CREATE above is the v1 shape, so add it either way).
-    this.db.exec('ALTER TABLE files ADD COLUMN fp TEXT')
+    // v2: file fingerprints (the CREATE above is the v1 shape).
+    if (from < 2) this.db.exec('ALTER TABLE files ADD COLUMN fp TEXT')
+    // v3: small key/value store for the app's own settings of the index.
+    this.db.exec('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)')
     this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
   }
 
   // ---- files
+
+  getKv(k: string): string | null {
+    return (this.db.prepare('SELECT v FROM kv WHERE k = ?').get(k) as { v: string } | undefined)?.v ?? null
+  }
+  setKv(k: string, v: string) {
+    this.db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(k, v)
+  }
+
+  /** Forget all indexed text and main-transcript state, so the next pass reparses from byte 0. */
+  resetIndex() {
+    this.db.exec("DELETE FROM messages; DELETE FROM files WHERE kind = 'main'")
+  }
 
   allFiles(): FileRow[] {
     return this.db.prepare('SELECT * FROM files').all() as unknown as FileRow[]

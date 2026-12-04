@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type {
   AppConfig, Compaction, Context, DerivedStatus, Meta, PeekMessage, ServerEvent, SessionDetail, SessionRow,
-  Subagent, SubagentCounts, SubagentStatus, TokenTotals,
+  Subagent, SubagentCounts, SubagentStatus, TokenTotals, UsageBucket, UsageReport,
 } from '../shared/types.ts'
 import type { SubagentMeta } from './indexer.ts'
 import type { LiveEntry } from './live.ts'
@@ -171,8 +171,9 @@ export class Store {
     let tokensToday = 0
     let oldest: number | null = null
     for (const s of this.sessions.values()) {
-      tokensToday += s.acc?.daily[today] ?? 0
-      for (const sub of s.subs.values()) tokensToday += sub.acc.daily?.[today] ?? 0
+      for (const d of [s.acc?.daily, ...[...s.subs.values()].map((x) => x.acc.daily)]) {
+        for (const t of Object.values(d?.[today] ?? {})) tokensToday += totalTokens(t)
+      }
       if (s.path && s.mtimeMs && (oldest === null || s.mtimeMs < oldest)) oldest = s.mtimeMs
     }
     return { ...this.meta, version: this.version, config: this.config, tokensToday, oldestTranscriptAt: oldest ? iso(oldest) : null }
@@ -498,6 +499,86 @@ export class Store {
       resumeCommand: resumeCommand(row),
       tty,
       hookEvents: [...s.hooks].reverse(),
+    }
+  }
+
+  // ---- usage
+
+  /**
+   * Usage over the last `days` local days. Claude Code's own cost records are
+   * per session, not per day, and they include requests the transcript never
+   * logs (compaction summaries, titles, side calls). So each session's tokens
+   * are priced per day with the learned rates, then scaled so the session's
+   * days add up to the cost shown on its row. Tokens are transcript tokens.
+   */
+  usage(days: number): UsageReport {
+    const now = new Date()
+    const dayList: string[] = []
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i, 12)
+      dayList.push(localDay(d.toISOString())!)
+    }
+    const inRange = new Set(dayList)
+    const bucket = (): UsageBucket => ({ tokens: 0, requests: 0, usd: null, unpricedTokens: 0 })
+    let scale = 1
+    const add = (b: UsageBucket, model: string, t: TokenTotals) => {
+      const n = totalTokens(t)
+      b.tokens += n
+      b.requests += t.requests
+      const p = this.pricing.price(model, t)
+      if (p === null) b.unpricedTokens += n
+      else b.usd = (b.usd ?? 0) + p * scale
+    }
+    const total = { ...bucket(), sessions: 0 }
+    const byDay = new Map(dayList.map((d) => [d, { ...bucket(), day: d }]))
+    const byModel = new Map<string, UsageBucket & { model: string }>()
+    const byProject = new Map<string, UsageBucket & { cwd: string | null; sessions: number }>()
+    const perSession: (UsageBucket & { sessionId: string; label: string; cwd: string | null })[] = []
+
+    for (const [id, s] of this.sessions) {
+      const row = this.rows.get(id)
+      if (!row) continue
+      const mine = { ...bucket(), sessionId: id, label: row.userLabel ?? row.label, cwd: row.cwd }
+      const projKey = row.cwd ?? ''
+      const dailies = [s.acc?.daily, ...[...s.subs.values()].map((x) => x.acc.daily)]
+      scale = 1
+      if (row.cost.usd !== null) {
+        const lifetime = bucket()
+        for (const daily of dailies) for (const models of Object.values(daily ?? {})) for (const [m, t] of Object.entries(models)) add(lifetime, m, t)
+        if (lifetime.usd && !lifetime.unpricedTokens) scale = row.cost.usd / lifetime.usd
+      }
+      for (const daily of dailies) {
+        for (const [day, models] of Object.entries(daily ?? {})) {
+          if (!inRange.has(day)) continue
+          for (const [model, t] of Object.entries(models)) {
+            add(byDay.get(day)!, model, t)
+            add(total, model, t)
+            add(mine, model, t)
+            let m = byModel.get(model)
+            if (!m) byModel.set(model, (m = { ...bucket(), model }))
+            add(m, model, t)
+            let pr = byProject.get(projKey)
+            if (!pr) byProject.set(projKey, (pr = { ...bucket(), cwd: row.cwd, sessions: 0 }))
+            add(pr, model, t)
+          }
+        }
+      }
+      if (mine.tokens) {
+        perSession.push(mine)
+        total.sessions++
+        byProject.get(projKey)!.sessions++
+      }
+    }
+    const heavier = (a: UsageBucket, b: UsageBucket) => (b.usd ?? -1) - (a.usd ?? -1) || b.tokens - a.tokens
+    return {
+      from: dayList[0],
+      to: dayList[dayList.length - 1],
+      total,
+      byDay: [...byDay.values()],
+      byModel: [...byModel.values()].sort((a, b) => b.tokens - a.tokens),
+      byProject: [...byProject.values()].sort(heavier),
+      heaviest: perSession.sort(heavier).slice(0, 15),
+      oldestTranscriptAt: this.fullMeta().oldestTranscriptAt,
     }
   }
 

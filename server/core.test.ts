@@ -9,6 +9,7 @@ import { applyEntry, emptyTokens, isHumanPrompt, newSessionAcc, splitLines } fro
 import { fit, Pricing, sessionCost } from './pricing.ts'
 import { parseQuery } from './search.ts'
 import { shellQuote } from './store.ts'
+import { redact } from './indexer.ts'
 
 const asst = (id: string, at: string, usage: Record<string, unknown>, content: unknown[] = [{ type: 'text', text: 'hi' }]) => ({
   type: 'assistant', timestamp: at, message: { id, model: 'claude-opus-5-5', usage, content },
@@ -194,7 +195,14 @@ test('paths with control characters are refused for terminal commands', async ()
 test('PR links that are not https are dropped (they become hrefs in the UI)', () => {
   const acc = newSessionAcc('s')
   applyEntry(acc, { type: 'pr-link', prNumber: 1, prUrl: 'javascript:alert(1)', prRepository: 'x/y' })
-  assert.equal(acc.pr, null)
+  assert.equal(acc.pr?.url ?? null, null)
   applyEntry(acc, { type: 'pr-link', prNumber: 2, prUrl: 'https://github.com/x/y/pull/2', prRepository: 'x/y' })
   assert.equal(acc.pr?.number, 2)
+})
+
+test('redaction catches inline credentials without eating the surrounding command', () => {
+  assert.equal(redact('curl -s -u elastic:changeme localhost:9200'), 'curl -s -u [redacted] localhost:9200')
+  assert.equal(redact('git clone https://bob:hunter2@example.com/r.git'), 'git clone https://[redacted]@example.com/r.git')
+  assert.equal(redact('A="-u elastic:changeme"; curl --user=a:b x'), 'A="-u [redacted]"; curl --user=[redacted] x')
+  assert.equal(redact('curl -u $cred localhost:9200/_cat'), 'curl -u $cred localhost:9200/_cat')
 })

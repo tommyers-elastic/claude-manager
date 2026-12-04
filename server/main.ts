@@ -7,7 +7,7 @@ import {
 } from './config.ts'
 import { Db } from './db.ts'
 import * as hooks from './hooks.ts'
-import { Indexer } from './indexer.ts'
+import { Indexer, REDACT_VERSION, UUID_RE } from './indexer.ts'
 import { launch, openPath } from './launcher.ts'
 import { claudeVersion, daemonStatus, pollAgents, ttyOf } from './live.ts'
 import { Pricing } from './pricing.ts'
@@ -25,6 +25,12 @@ let config = loadConfig()
 const roots = claudeRoots()
 const primaryRoot = roots[0]
 const db = new Db()
+// Search text indexed under older redaction patterns may hold secrets the
+// current ones catch: rebuild it (costs one cold index, about a second).
+if (db.getKv('redact') !== REDACT_VERSION) {
+  db.resetIndex()
+  db.setKv('redact', REDACT_VERSION)
+}
 const pricing = new Pricing()
 pricing.setSeeds(config.seedPrices)
 const store = new Store(config, pricing, db.allMeta())
@@ -89,6 +95,21 @@ async function checkDaemon() {
 
 // ---- HTTP
 
+/** Merge a meta patch into the app's own database (never Claude's files). */
+function applyMeta(id: string, patch: Record<string, unknown>) {
+  const cur = store.getUserMeta(id)
+  const str = (v: unknown, max: number) => (typeof v === 'string' ? (v.trim() ? v.slice(0, max) : null) : undefined)
+  const next = {
+    session_id: id,
+    pinned: typeof patch.pinned === 'boolean' ? (patch.pinned ? 1 : 0) : cur.pinned,
+    archived: typeof patch.archived === 'boolean' ? (patch.archived ? 1 : 0) : cur.archived,
+    label: 'userLabel' in patch ? (str(patch.userLabel, 200) ?? null) : cur.label,
+    notes: 'notes' in patch ? (str(patch.notes, 20_000) ?? null) : cur.notes,
+  }
+  db.putMeta(next)
+  store.setUserMeta(next)
+}
+
 const server = createServer({ host: HOST, port: PORT, token, hookToken, dev }, {
   boot: store.boot,
   snapshot: () => store.snapshot(),
@@ -106,20 +127,26 @@ const server = createServer({ host: HOST, port: PORT, token, hookToken, dev }, {
   },
   setMeta: (id, patch) => {
     if (!store.row(id)) return null
-    const cur = store.getUserMeta(id)
-    const str = (v: unknown, max: number) => (typeof v === 'string' ? (v.trim() ? v.slice(0, max) : null) : undefined)
-    const next = {
-      session_id: id,
-      pinned: typeof patch.pinned === 'boolean' ? (patch.pinned ? 1 : 0) : cur.pinned,
-      archived: typeof patch.archived === 'boolean' ? (patch.archived ? 1 : 0) : cur.archived,
-      label: 'userLabel' in patch ? (str(patch.userLabel, 200) ?? null) : cur.label,
-      notes: 'notes' in patch ? (str(patch.notes, 20_000) ?? null) : cur.notes,
-    }
-    db.putMeta(next)
-    store.setUserMeta(next)
+    applyMeta(id, patch)
     store.flush()
     return store.row(id)
   },
+  bulkMeta: (body) => {
+    const ids = body.sessionIds
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((x) => typeof x === 'string' && UUID_RE.test(x))) return null
+    const patch: Record<string, unknown> = {}
+    if (typeof body.archived === 'boolean') patch.archived = body.archived
+    if (typeof body.pinned === 'boolean') patch.pinned = body.pinned
+    if (!Object.keys(patch).length) return null
+    let updated = 0
+    db.tx(() => {
+      for (const id of new Set(ids as string[])) if (store.row(id)) { applyMeta(id, patch); updated++ }
+    })
+    store.flush()
+    return { updated }
+  },
+  usage: (days) => store.usage(days),
+  exportRow: (id) => store.row(id) ?? null,
   launch: async (id, action: LaunchAction) => {
     await poll() // decide on the freshest live state
     const row = store.row(id)

@@ -231,3 +231,44 @@ export interface LaunchResult {
   /** Always present: the command the user can run themselves. */
   command: string
 }
+
+// ---------------------------------------------------------------------------
+// Phase 5: usage and bulk actions
+
+/**
+ * Tokens over a period, with an *estimated* cost. Claude Code records cost per
+ * session, not per day, so each session's days are priced with the learned
+ * rates and scaled to add up to the cost on its row (which also covers requests
+ * the transcript doesn't log). `usd` is null when nothing in the bucket could be
+ * priced; `unpricedTokens` counts tokens of models with no known rate.
+ */
+export interface UsageBucket {
+  tokens: number
+  requests: number
+  usd: number | null
+  unpricedTokens: number
+}
+
+export interface UsageReport {
+  /** Inclusive local-date range, YYYY-MM-DD. */
+  from: string
+  to: string
+  total: UsageBucket & { sessions: number }
+  /** Every day in the range, oldest first, zero-filled. */
+  byDay: (UsageBucket & { day: string })[]
+  /** Sorted by tokens, descending. */
+  byModel: (UsageBucket & { model: string })[]
+  /** Grouped by working directory, sorted by usd then tokens, descending. */
+  byProject: (UsageBucket & { cwd: string | null; sessions: number })[]
+  /** Top sessions in the range by estimated cost (tokens when unpriced). */
+  heaviest: (UsageBucket & { sessionId: string; label: string; cwd: string | null })[]
+  /** Claude Code deletes transcripts after its retention period; nothing before this is counted. */
+  oldestTranscriptAt: string | null
+}
+
+/** POST /api/sessions/meta: same fields as the per-session meta call, applied to many. */
+export interface BulkMetaRequest {
+  sessionIds: string[]
+  archived?: boolean
+  pinned?: boolean
+}

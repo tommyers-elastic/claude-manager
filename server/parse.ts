@@ -53,7 +53,7 @@ export interface PendingAgentCall {
 }
 
 export interface SessionAcc {
-  v: 7
+  v: 8
   sessionId: string
   cwd: string | null
   gitBranch: string | null
@@ -89,13 +89,13 @@ export interface SessionAcc {
   recentIds: string[]
   /** Total assistant requests (deduped) seen, for cost-state staleness. */
   requests: number
-  /** Tokens per local calendar day (YYYY-MM-DD), last 120 days. */
-  daily: Record<string, number>
+  /** Tokens per local calendar day (YYYY-MM-DD) and model, last 120 days. */
+  daily: Daily
 }
 
 export function newSessionAcc(sessionId: string): SessionAcc {
   return {
-    v: 7, sessionId, cwd: null, gitBranch: null, version: null, entrypoint: null, isBackground: false,
+    v: 8, sessionId, cwd: null, gitBranch: null, version: null, entrypoint: null, isBackground: false,
     customTitle: null, agentName: null, aiTitle: null, firstPrompt: null, lastPrompt: null, summary: null,
     firstAt: null, lastAt: null, humanPrompts: 0, assistantMessages: 0, toolCalls: 0,
     tokensByModel: {}, lastModel: null, lastContext: null, lastContextModel: null, contextSeries: [],
@@ -124,10 +124,13 @@ export function localDay(iso: string): string | null {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-function addDaily(daily: Record<string, number>, at: string | null, n: number) {
+export type Daily = Record<string, Record<string, TokenTotals>>
+
+function addDaily(daily: Daily, at: string | null, model: string, t: TokenTotals) {
   const day = at ? localDay(at) : null
-  if (!day || !n) return
-  daily[day] = (daily[day] ?? 0) + n
+  if (!day || !totalTokens(t)) return
+  const d = (daily[day] ??= {})
+  d[model] = addTokens(d[model] ?? emptyTokens(), t)
   const keys = Object.keys(daily)
   if (keys.length > 120) for (const k of keys.sort().slice(0, keys.length - 120)) delete daily[k]
 }
@@ -268,7 +271,7 @@ export function applyEntry(acc: SessionAcc, e: Record<string, any>, sink?: Parse
         const t = usageTokens(m.usage)
         acc.tokensByModel[model] = addTokens(acc.tokensByModel[model] ?? emptyTokens(), t)
         acc.lastModel = model
-        addDaily(acc.daily, at, totalTokens(t))
+        addDaily(acc.daily, at, model, t)
         acc.assistantMessages++
         acc.requests++
         const ctx = t.input + t.cacheRead + t.cacheWrite5m + t.cacheWrite1h
@@ -389,7 +392,7 @@ export function applyEntry(acc: SessionAcc, e: Record<string, any>, sink?: Parse
 // Subagent transcripts
 
 export interface SubagentAcc {
-  v: 2
+  v: 3
   agentId: string
   firstAt: string | null
   lastAt: string | null
@@ -397,11 +400,11 @@ export interface SubagentAcc {
   lastTool: string | null
   tokensByModel: Record<string, TokenTotals>
   recentIds: string[]
-  daily: Record<string, number>
+  daily: Daily
 }
 
 export const newSubagentAcc = (agentId: string): SubagentAcc => ({
-  v: 2, agentId, firstAt: null, lastAt: null, model: null, lastTool: null, tokensByModel: {}, recentIds: [], daily: {},
+  v: 3, agentId, firstAt: null, lastAt: null, model: null, lastTool: null, tokensByModel: {}, recentIds: [], daily: {},
 })
 
 export function applySubagentEntry(acc: SubagentAcc, e: Record<string, any>): void {
@@ -420,7 +423,7 @@ export function applySubagentEntry(acc: SubagentAcc, e: Record<string, any>): vo
     acc.model = model
     const t = usageTokens(m.usage)
     acc.tokensByModel[model] = addTokens(acc.tokensByModel[model] ?? emptyTokens(), t)
-    addDaily(acc.daily, at, totalTokens(t))
+    addDaily(acc.daily, at, model, t)
   }
   for (const b of Array.isArray(m.content) ? m.content : []) {
     if (b?.type === 'tool_use') acc.lastTool = toolSummary(str(b.name) ?? 'tool', obj(b.input))
@@ -463,28 +466,38 @@ export interface PeekRaw {
   toolName?: string
 }
 
+/**
+ * Render one transcript entry as zero or more readable messages. `full` keeps
+ * the original text and whitespace (export); otherwise it's collapsed and capped.
+ */
+export function renderEntry(e: Record<string, any>, full = false): PeekRaw[] {
+  const fmt = (t: string) => (full ? t.trim() : cap(t, 2000))
+  const out: PeekRaw[] = []
+  const at = str(e.timestamp)
+  const uuid = str(e.uuid)
+  if (e.type === 'user') {
+    const human = isHumanPrompt(e)
+    if (human) out.push({ uuid, role: 'user', at, text: fmt(human) })
+  } else if (e.type === 'assistant') {
+    for (const b of Array.isArray(e.message?.content) ? e.message.content : []) {
+      if (b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
+        out.push({ uuid, role: 'assistant', at, text: fmt(b.text) })
+      } else if (b?.type === 'tool_use') {
+        const name = str(b.name) ?? 'tool'
+        out.push({ uuid, role: 'tool', at, text: toolSummary(name, obj(b.input)), toolName: name })
+      }
+    }
+  } else if (e.type === 'system' && e.subtype === 'compact_boundary') {
+    out.push({ uuid, role: 'system', at, text: 'Conversation compacted' })
+  }
+  return out
+}
+
 export function peekEntries(lines: string[], limit: number): PeekRaw[] {
   const out: PeekRaw[] = []
   for (const line of lines) {
     const e = parseLine(line)
-    if (!e) continue
-    const at = str(e.timestamp)
-    const uuid = str(e.uuid)
-    if (e.type === 'user') {
-      const human = isHumanPrompt(e)
-      if (human) out.push({ uuid, role: 'user', at, text: cap(human, 2000) })
-    } else if (e.type === 'assistant') {
-      for (const b of Array.isArray(e.message?.content) ? e.message.content : []) {
-        if (b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
-          out.push({ uuid, role: 'assistant', at, text: cap(b.text, 2000) })
-        } else if (b?.type === 'tool_use') {
-          const name = str(b.name) ?? 'tool'
-          out.push({ uuid, role: 'tool', at, text: toolSummary(name, obj(b.input)), toolName: name })
-        }
-      }
-    } else if (e.type === 'system' && e.subtype === 'compact_boundary') {
-      out.push({ uuid, role: 'system', at, text: 'Conversation compacted' })
-    }
+    if (e) out.push(...renderEntry(e))
   }
   return out.slice(-limit)
 }

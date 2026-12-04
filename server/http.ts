@@ -14,7 +14,8 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { AppConfig, LaunchAction } from '../shared/types.ts'
+import type { AppConfig, LaunchAction, SessionRow } from '../shared/types.ts'
+import { exportFilename, exportMarkdown } from './export.ts'
 
 const CLIENT_DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../client/dist')
 const COOKIE = 'cm_session'
@@ -35,6 +36,10 @@ export interface Handlers {
   hooksApply(install: boolean): unknown
   hook(body: unknown): void
   pricing(): unknown
+  usage(days: number): unknown
+  bulkMeta(body: Record<string, unknown>): unknown
+  /** The session's row (for export), or null. */
+  exportRow(id: string): SessionRow | null
 }
 
 export interface ServerOptions {
@@ -180,6 +185,35 @@ export function createServer(opts: ServerOptions, h: Handlers): http.Server {
         return send(res, 200, h.search(q, limit))
       }
       if (method === 'GET' && p === '/api/pricing') return send(res, 200, h.pricing())
+      if (method === 'GET' && p === '/api/usage') {
+        const days = Math.min(120, Math.max(1, Math.floor(Number(url.searchParams.get('days'))) || 30))
+        return send(res, 200, h.usage(days))
+      }
+      if (method === 'POST' && p === '/api/sessions/meta') {
+        const r = h.bulkMeta((await readBody(req, 256 * 1024)) as Record<string, unknown>)
+        return r ? send(res, 200, r) : send(res, 400, { error: 'bad request' })
+      }
+      const ex = /^\/api\/session\/([0-9a-f-]{36})\/export\.md$/.exec(p)
+      if (ex && method === 'GET') {
+        const row = h.exportRow(ex[1])
+        if (!row) return send(res, 404, { error: 'unknown session' })
+        if (!fs.existsSync(row.transcriptPath)) return send(res, 404, { error: 'transcript no longer exists' })
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'Content-Disposition': `attachment; filename="${exportFilename(row)}"`,
+          'Cache-Control': 'no-store',
+        })
+        try {
+          for await (const chunk of exportMarkdown(row)) {
+            if (res.destroyed) break
+            if (!res.write(chunk)) await new Promise((r) => { res.once('drain', r); res.once('close', r) })
+          }
+        } catch (e) {
+          console.error('[export]', e)
+        }
+        return res.end()
+      }
       if (method === 'PUT' && p === '/api/config') return send(res, 200, h.setConfig((await readBody(req, 64 * 1024)) as Partial<AppConfig>))
       if (method === 'GET' && p === '/api/hooks') return send(res, 200, h.hooksStatus())
       if (method === 'POST' && (p === '/api/hooks/install' || p === '/api/hooks/uninstall')) return send(res, 200, h.hooksApply(p.endsWith('/install')))

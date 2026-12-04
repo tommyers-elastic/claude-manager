@@ -72,6 +72,38 @@ on run argv
   return "notfound"
 end run`
 
+function exec(cmd: string, args: string[]): Promise<{ ok: boolean; out: string }> {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: 5000 }, (err, stdout) => resolve({ ok: !err, out: String(stdout ?? '') }))
+  })
+}
+
+/**
+ * If `tty` belongs to a tmux pane, select that pane and return the tty of a
+ * tmux client showing it (the real terminal to raise). Null when tmux isn't
+ * installed or the session isn't in tmux. Targets are pane ids (%N) from tmux
+ * itself, passed as argv.
+ */
+async function tmuxFocus(tty: string): Promise<{ pane: string; clientTty: string | null } | null> {
+  const panes = await exec('tmux', ['list-panes', '-a', '-F', '#{pane_tty} #{pane_id} #{session_name}'])
+  if (!panes.ok) return null
+  const hit = panes.out.split('\n').map((l) => l.split(' ')).find(([t]) => t === tty)
+  const pane = hit?.[1]
+  if (!pane || !/^%\d+$/.test(pane)) return null
+  await exec('tmux', ['select-window', '-t', pane])
+  await exec('tmux', ['select-pane', '-t', pane])
+  const clients = await exec('tmux', ['list-clients', '-F', '#{client_tty} #{session_name}'])
+  const session = hit.slice(2).join(' ')
+  const lines = clients.ok ? clients.out.split('\n').filter(Boolean).map((l) => l.split(' ')) : []
+  let client = lines.find(([, ...name]) => name.join(' ') === session)?.[0] ?? null
+  if (!client && lines[0]?.[0]) {
+    // Attached elsewhere only: bring the pane's session to the first client.
+    client = lines[0][0]
+    await exec('tmux', ['switch-client', '-c', client, '-t', pane])
+  }
+  return { pane, clientTty: client && client.startsWith('/dev/') ? client : null }
+}
+
 function osascript(script: string, args: string[]): Promise<{ ok: boolean; out: string }> {
   return new Promise((resolve) => {
     execFile('osascript', ['-e', script, ...args], { timeout: 15_000 }, (err, stdout, stderr) => {
@@ -143,9 +175,16 @@ export async function launch(row: SessionRow, action: LaunchAction, config: AppC
     if (!row.pid || !pidAlive(row.pid)) return { ok: false, message: 'That session is no longer running.', command }
     const tty = await ttyOf(row.pid)
     if (!tty) return { ok: false, message: `Session is running (pid ${row.pid}) but has no terminal to focus.`, command }
-    if (config.terminal === 'copy') return { ok: false, message: `Open in another terminal: ${tty} (pid ${row.pid}).`, command }
-    const r = await osascript(config.terminal === 'iterm' ? ITERM_FOCUS : TERMINAL_FOCUS, [tty])
-    if (r.ok && r.out === 'found') return { ok: true, message: `Focused ${tty}.`, command }
+    const tmux = await tmuxFocus(tty)
+    const termTty = tmux?.clientTty ?? tty
+    const where = tmux ? `tmux pane ${tmux.pane}` : tty
+    if (config.terminal === 'copy') {
+      return { ok: !!tmux, message: tmux ? `Selected ${where}; switch to its terminal.` : `Open in another terminal: ${tty} (pid ${row.pid}).`, command }
+    }
+    if (tmux && !tmux.clientTty) return { ok: true, message: `Selected ${where}, but no terminal is attached to it: run tmux attach.`, command }
+    const r = await osascript(config.terminal === 'iterm' ? ITERM_FOCUS : TERMINAL_FOCUS, [termTty])
+    if (r.ok && r.out === 'found') return { ok: true, message: `Focused ${where}.`, command }
+    if (tmux) return { ok: true, message: `Selected ${where}; its terminal (${termTty}) isn't one ${config.terminal === 'iterm' ? 'iTerm2' : 'Terminal'} owns.`, command }
     return {
       ok: false,
       message: `It's open in a terminal ${config.terminal === 'iterm' ? 'iTerm2' : 'Terminal'} doesn't own (${tty}, pid ${row.pid}), for example VS Code.${r.ok ? '' : ` (${r.out})`}`,
