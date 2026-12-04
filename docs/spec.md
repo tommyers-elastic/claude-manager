@@ -113,6 +113,13 @@ This is a good fit for the list: it tells you which of your many sessions is abo
 
 **Calibrating the percentage.** Instead of trusting a window-size table, learn the threshold from what happens. Each time an automatic compaction is observed (a `PreCompact` hook reporting auto, or the transcript marker), record the context size just before it, and use that per model as the empirical limit. Until a model has been seen compacting, show tokens only (no assumed default), unless Claude Code's own auto-compact window for the model can be read (the per-model table it caches in `~/.claude.json`, found by shape, or an `autoCompactWindow` setting; compaction fires at the window minus 33k), or the session's cost record names a `[1m]` variant. Manual compactions are excluded from the calibration because they happen at arbitrary points.
 
+**Where the limit comes from, and what it can't see.** In priority order: the median of a model's own non-idle auto-compactions; Claude Code's auto-compact window for the model (an `autoCompactWindow` setting, else the per-model table Claude Code caches in `~/.claude.json`, found by shape because its flag name is obfuscated), less the 33k buffer it holds back; a `[1m]` marker in the session's cost record; otherwise unknown, with no percentage. Known gaps:
+
+- The window can also be set per process with `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (and the trigger lowered with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`). That lives in the session's environment, which we can't read, so a session launched that way shows the wrong limit until it compacts and is measured.
+- The cached table is Anthropic's, changes without notice, and doesn't list every model (Sonnet 4.6 and Opus 4.6 are absent). A model missing from it stays unknown until it compacts. The last value read is not stored, so a model that later drops out of the table goes back to unknown.
+- Idle compactions happen at arbitrary sizes and are ignored. A model that only ever compacts while idle gets its limit from the window, not from measurement.
+- Percentages are against the compaction point (window minus buffer), so they read a few points higher than `/context`, which divides by the window.
+
 **Compaction.** The [context window docs](https://code.claude.com/docs/en/context-window.md) describe compaction, and the [sessions docs](https://code.claude.com/docs/en/sessions.md) say a compacted session opens at a "Conversation compacted" row, so the transcript contains a marker. From it we can derive:
 
 - Compaction count and time of the last one.
