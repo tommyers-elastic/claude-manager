@@ -249,7 +249,7 @@ export class Store {
       if (row.context.pct >= t && was < t && !fired.has(key)) {
         fired.add(key)
         this.notified.set(row.sessionId, fired)
-        this.notify('context', row.sessionId, `Context at ${Math.round(row.context.pct)}% (${row.context.limitSource === 'assumed' ? 'assumed limit' : 'calibrated'})`)
+        this.notify('context', row.sessionId, `Context at ${Math.round(row.context.pct)}% (of ${Math.round(row.context.limit ?? 0).toLocaleString()})`)
       }
       if (row.context.pct < t) fired.delete(key) // re-arm after compaction
     }
@@ -266,10 +266,11 @@ export class Store {
       const acc = s.acc
       if (!acc) continue
       for (const c of acc.compactions) {
-        // Keyed by the exact model in use when it compacted ([1m] variants differ).
+        // Keyed by the exact model and window variant in use when it compacted.
         const m = c.model ?? null
         if (c.trigger !== 'auto' || c.idle || !c.preTokens || !m) continue
-        samples.set(m, [...(samples.get(m) ?? []), c.preTokens])
+        const k = limitKey(m, hasOneMillion(acc, m))
+        samples.set(k, [...(samples.get(k) ?? []), c.preTokens])
       }
     }
     const out = new Map<string, number>()
@@ -286,12 +287,15 @@ export class Store {
     const compactions = acc?.compactions ?? []
     const tokens = acc?.lastContext ?? null
     const model = acc?.lastContextModel ?? null
-    const cal = model ? this.limits().get(model) : undefined
-    const limit = cal ?? (tokens !== null ? this.config.assumedContextLimit : null)
+    // No guessing: the limit is learned from this model's own auto-compactions, or
+    // read from a 1M-variant marker in the session's cost record. Otherwise unknown.
+    const oneM = !!(acc && model && hasOneMillion(acc, model))
+    const cal = model ? this.limits().get(limitKey(model, oneM)) : undefined
+    const limit = cal ?? (oneM ? ONE_MILLION : null)
     return {
       tokens,
       limit,
-      limitSource: cal ? 'calibrated' : limit ? 'assumed' : null,
+      limitSource: cal ? 'calibrated' : limit ? 'reported' : null,
       pct: tokens !== null && limit ? Math.min(100, (tokens / limit) * 100) : null,
       model,
       compactions: compactions.length,
@@ -687,4 +691,25 @@ export function trendOf(series: readonly (readonly [string, number])[], buckets 
   const last = series[n - 1][1]
   if (out[out.length - 1] !== last) out.push(last)
   return out
+}
+
+const ONE_MILLION = 1_000_000
+
+/** Calibration key: the model, plus its window variant when that is known. */
+export function limitKey(model: string, oneM: boolean): string {
+  return oneM ? `${model}[1m]` : model
+}
+
+/**
+ * Claude Code's cost record names the 1M-window variant `<model>[1m]` (the
+ * message entries carry the bare name). True when this session's record has such
+ * a key for the model it was using.
+ */
+export function hasOneMillion(acc: SessionAcc, model: string): boolean {
+  for (const k of Object.keys(acc.costState?.modelUsage ?? {})) {
+    if (!k.endsWith('[1m]')) continue
+    const base = k.slice(0, -4)
+    if (model === base || model.startsWith(base + '-')) return true
+  }
+  return false
 }

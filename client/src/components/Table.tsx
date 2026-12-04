@@ -140,10 +140,10 @@ export function ContextBar({ r, wide }: { r: SessionRow; wide?: boolean }) {
   const title = [
     `Context at last request: ${c.tokens.toLocaleString()} tokens`,
     c.limit != null
-      ? c.limitSource === 'assumed'
-        ? `Against an assumed ${c.limit.toLocaleString()} limit: this model hasn't auto-compacted yet, which is how the real limit is learned.`
+      ? c.limitSource === 'reported'
+        ? `Limit ${c.limit.toLocaleString()}: this session ran the 1M-context variant.`
         : `Limit ${c.limit.toLocaleString()}, learned from this model's automatic compactions.`
-      : 'Limit unknown',
+      : "Limit unknown: it's learned once this model auto-compacts.",
     c.compactions
       ? `Compacted ${c.compactions} time${c.compactions === 1 ? '' : 's'}${c.lastCompactedAt ? `, last ${exactTime(c.lastCompactedAt)}` : ''}`
       : 'Never compacted',

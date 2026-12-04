@@ -73,7 +73,7 @@ export interface Context {
   tokens: number | null
   /** Effective limit used for pct, and where it came from. */
   limit: number | null
-  limitSource: 'calibrated' | 'assumed' | null
+  limitSource: 'calibrated' | 'reported' | null
   pct: number | null
   /** The model whose limit this is: the one in use at the latest request. */
   model: string | null
@@ -209,7 +209,6 @@ export interface AppConfig {
   contextWarnPct: number
   contextDangerPct: number
   /** Used for pct until a model has been seen auto-compacting. */
-  assumedContextLimit: number
   notifyNeedsYou: boolean
   notifyContext: boolean
   notifySound: boolean

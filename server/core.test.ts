@@ -10,7 +10,7 @@ import { cleanEnv } from './launcher.ts'
 import { applyEntry, emptyTokens, isHumanPrompt, newSessionAcc, splitLines } from './parse.ts'
 import { fit, Pricing, sessionCost } from './pricing.ts'
 import { parseQuery } from './search.ts'
-import { shellQuote, trendOf } from './store.ts'
+import { hasOneMillion, limitKey, shellQuote, trendOf } from './store.ts'
 import { redact } from './indexer.ts'
 
 const asst = (id: string, at: string, usage: Record<string, unknown>, content: unknown[] = [{ type: 'text', text: 'hi' }]) => ({
@@ -270,4 +270,12 @@ test('The list sparkline keeps compaction cliffs and ends on the latest value', 
   const peak = t.indexOf(Math.max(...t))
   assert.ok(t[peak + 1] < t[peak] / 2, 'the drop right after the peak is kept')
   assert.deepEqual(trendOf([['t', 5], ['t', 9]]), [5, 9])
+})
+
+test('1M variant is read from the cost record, never assumed', () => {
+  const acc: any = { costState: { modelUsage: { 'claude-sonnet-5[1m]': {} } } }
+  assert.equal(hasOneMillion(acc, 'claude-sonnet-5-5'), true)
+  assert.equal(hasOneMillion(acc, 'claude-opus-5-5'), false)
+  assert.equal(hasOneMillion({ costState: null } as any, 'claude-sonnet-5-5'), false)
+  assert.equal(limitKey('claude-sonnet-5-5', true), 'claude-sonnet-5-5[1m]')
 })

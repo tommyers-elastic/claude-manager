@@ -99,7 +99,7 @@ function Sparkline({ d }: { d: SessionDetail }) {
   const span = Math.max(1, t1 - t0)
   const ctx = d.row.context
   const dataMax = Math.max(...pts.map((p) => p[1]), ...d.compactions.map((c) => c.preTokens ?? 0))
-  // Scale to the data, so an assumed 1M limit can't flatten it. A measured limit always fits.
+  // Scale to the data: a 1M limit would flatten a session that's only used a fraction of it.
   const limitFits = ctx.limit != null && (ctx.limitSource === 'calibrated' || ctx.limit <= dataMax * 1.35)
   const max = Math.max(dataMax, limitFits && ctx.limit ? ctx.limit : 0, 1)
   const step = niceStep(max / 3)
@@ -138,7 +138,7 @@ function Sparkline({ d }: { d: SessionDetail }) {
           {limitFits && ctx.limit != null && (
             <g>
               <line class="spark-limit" x1={M.left} x2={width - M.right} y1={y(ctx.limit)} y2={y(ctx.limit)} />
-              <title>{`${limitModel} limit ${ctx.limit.toLocaleString()} (${ctx.limitSource === 'calibrated' ? 'learned from its automatic compactions' : 'assumed'})`}</title>
+              <title>{`${limitModel} limit ${ctx.limit.toLocaleString()} (${ctx.limitSource === 'calibrated' ? 'learned from its automatic compactions' : '1M-context variant'})`}</title>
             </g>
           )}
           {d.compactions.map((c, i) => {
@@ -167,13 +167,13 @@ function Sparkline({ d }: { d: SessionDetail }) {
           <>
             {' '}
             <span class="lg-limit" /> {limitModel} limit {compact(ctx.limit)}
-            {ctx.limitSource === 'assumed' ? ' (assumed)' : ' (learned)'}
+            {ctx.limitSource === 'reported' ? ' (1M variant)' : ' (learned)'}
           </>
         )}
         {!limitFits && ctx.limit != null && (
           <>
             {' · '}
-            {limitModel} limit assumed {compact(ctx.limit)}: it hasn't auto-compacted yet, so it can't be measured
+            {limitModel} has a {compact(ctx.limit)} window (1M variant); this session hasn't come close to it
           </>
         )}
       </p>
@@ -329,7 +329,7 @@ function StatStrip({ r }: { r: SessionRow }) {
             ? ''
             : `${compact(c.tokens)}${c.limit ? ` of ${compact(c.limit)}` : ''}${c.compactions ? ` · ${c.compactions}×` : ''}`
         }
-        title={`${c.limitSource === 'assumed' ? 'Context limit assumed from the model. ' : ''}${c.compactions ? `Compacted ${c.compactions}×.` : ''}`}
+        title={`${c.limit == null ? 'Limit unknown until this model auto-compacts. ' : ''}${c.compactions ? `Compacted ${c.compactions}×.` : ''}`}
       />
       <Stat
         label="Subagents"
