@@ -38,6 +38,7 @@ import {
   releaseFreeze,
   rows,
   selectedId,
+  keyboardNav,
   setChecked,
   showStale,
   shownSections,
@@ -203,6 +204,7 @@ export function TitleMeta({ r, noRepo }: { r: SessionRow; noRepo?: boolean }) {
       pr ? (
         <a class="pr" href={pr} target="_blank" rel="noreferrer noopener" onClick={(e) => e.stopPropagation()} title={`${r.pr.repository}#${r.pr.number}`}>
           #{r.pr.number}
+          {r.prs.length > 1 && <span class="more">+{r.prs.length - 1}</span>}
         </a>
       ) : (
         <span class="pr">#{r.pr.number}</span>
@@ -472,7 +474,7 @@ export function SessionTable() {
               )}
               {ids.map((id) => {
                 const r = all.get(id)!
-                const sel = selectedId.value === id
+                const sel = selectedId.value === id && (drawerId.value === id || keyboardNav.value)
                 const on = checked.value.has(id)
                 const cls = [
                   'row',
@@ -499,6 +501,7 @@ export function SessionTable() {
                         toggleChecked(id, true)
                         return
                       }
+                      keyboardNav.value = false
                       selectedId.value = id
                       drawerId.value = id
                     }}

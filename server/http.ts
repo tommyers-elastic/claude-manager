@@ -39,6 +39,7 @@ export interface Handlers {
   usage(days: number): unknown
   worktrees(): Promise<unknown>
   worktreeStatus(path: string): Promise<unknown | null>
+  prState(url: string): Promise<unknown | null>
   bulkMeta(body: Record<string, unknown>): unknown
   /** The session's row (for export), or null. */
   exportRow(id: string): SessionRow | null
@@ -196,6 +197,13 @@ export function createServer(opts: ServerOptions, h: Handlers): http.Server {
         const wp = url.searchParams.get('path') ?? ''
         const r = wp.length < 4096 ? await h.worktreeStatus(wp) : null
         return r ? send(res, 200, r) : send(res, 404, { error: 'unknown worktree' })
+      }
+      if (method === 'GET' && p === '/api/pr-state') {
+        const u = url.searchParams.get('url') ?? ''
+        const r = u.length < 300 ? await h.prState(u) : null
+        // 204 when gh is unavailable or the PR is unknown: the UI just shows the link.
+        if (!r) { res.writeHead(204); return res.end() }
+        return send(res, 200, r)
       }
       if (method === 'POST' && p === '/api/sessions/meta') {
         const r = h.bulkMeta((await readBody(req, 256 * 1024)) as Record<string, unknown>)

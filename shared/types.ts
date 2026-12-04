@@ -85,6 +85,20 @@ export interface PrLink {
   repository: string
 }
 
+/** Every PR a session linked, latest first. */
+export interface SessionPr extends PrLink {
+  firstAt: string | null
+  lastAt: string | null
+}
+
+/** From `gh pr view`, when gh is installed and signed in; otherwise never sent. */
+export interface PrState {
+  url: string
+  state: 'OPEN' | 'MERGED' | 'CLOSED'
+  isDraft: boolean
+  title: string
+}
+
 /** A row in the list. Kept small: the drawer fetches SessionDetail on demand. */
 export interface SessionRow {
   sessionId: string
@@ -97,7 +111,8 @@ export interface SessionRow {
   /** Root of the git repository cwd is in (sessions start in main checkouts; worktrees are linked by the files they touch). */
   repoRoot: string | null
   gitBranch: string | null
-  pr: PrLink | null
+  pr: PrLink | null // the latest
+  prs: SessionPr[] // all of them, latest first
 
   label: string // name, else title, else first prompt, else session id
   labelSource: 'custom' | 'agent' | 'ai' | 'prompt' | 'live' | 'id'

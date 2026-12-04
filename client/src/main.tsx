@@ -14,6 +14,7 @@ import {
   checked,
   connection,
   drawerId,
+  keyboardNav,
   loadInitial,
   rows,
   selectedId,
@@ -88,6 +89,7 @@ function useKeyboard() {
         return
       }
       if (isTyping(e) || view.value !== 'sessions') return
+      if (['j', 'k', 'ArrowDown', 'ArrowUp'].includes(e.key)) keyboardNav.value = true
       const ids = visibleIds.value
       const cur = selectedId.value ? ids.indexOf(selectedId.value) : -1
       const sel = selectedId.value ? rows.value.get(selectedId.value) : undefined

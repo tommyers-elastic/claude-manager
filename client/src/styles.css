@@ -2378,3 +2378,91 @@ mark {
     line-height: 15px;
   }
 }
+
+/* Pull requests in the flyout ------------------------------------------------ */
+.pr-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.pr-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+}
+.pr-list li:first-child {
+  border-top: 0;
+}
+.pr-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.pr-num {
+  flex: none;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.pr-repo {
+  color: var(--fg-3);
+  font-weight: 400;
+}
+.pr-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-2);
+}
+.pr-meta {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-12);
+}
+.pr-state {
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: var(--fs-11);
+  font-weight: 600;
+  text-transform: capitalize;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg-2);
+}
+.pr-state.open {
+  background: color-mix(in srgb, var(--st-idle-dot) 18%, transparent);
+  color: var(--st-idle-dot);
+}
+.pr-state.merged {
+  background: color-mix(in srgb, #8957e5 18%, transparent);
+  color: #8957e5;
+}
+.pr-state.closed {
+  background: color-mix(in srgb, var(--st-error) 15%, transparent);
+  color: var(--st-error);
+}
+.pr .more {
+  margin-left: 3px;
+  color: var(--fg-3);
+  font-weight: 400;
+}
+.pr-main:has(.pr-title) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+.pr-main:has(.pr-title) .pr-title {
+  order: -1;
+  max-width: 100%;
+  color: var(--fg);
+}
+.pr-main:has(.pr-title) .pr-num {
+  font-size: var(--fs-12);
+  font-weight: 400;
+}

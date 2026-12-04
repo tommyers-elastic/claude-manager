@@ -13,6 +13,7 @@ import { claudeVersion, daemonStatus, pollAgents, ttyOf } from './live.ts'
 import { Pricing } from './pricing.ts'
 import { search } from './search.ts'
 import { Store } from './store.ts'
+import { PrStates } from './prs.ts'
 import { Worktrees } from './worktrees.ts'
 import { createServer } from './http.ts'
 
@@ -96,6 +97,7 @@ async function checkDaemon() {
 
 // ---- HTTP
 
+const prStates = new PrStates(() => store.snapshot().sessions)
 const worktrees = new Worktrees(() => store.snapshot().sessions, () => config.staleDays, (id) => store.filesTouched(id))
 
 /** Merge a meta patch into the app's own database (never Claude's files). */
@@ -151,6 +153,7 @@ const server = createServer({ host: HOST, port: PORT, token, hookToken, dev }, {
   usage: (days) => store.usage(days),
   worktrees: () => worktrees.report(),
   worktreeStatus: (p) => worktrees.status(p),
+  prState: (u) => prStates.state(u),
   exportRow: (id) => store.row(id) ?? null,
   launch: async (id, action: LaunchAction) => {
     await poll() // decide on the freshest live state

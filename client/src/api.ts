@@ -1,4 +1,5 @@
 import type {
+  PrState,
   AppConfig,
   BulkMetaRequest,
   LaunchAction,
@@ -58,6 +59,8 @@ export const api = {
   usage: (days: number) => request<UsageReport>('GET', `/api/usage?days=${days}`),
   worktrees: () => request<WorktreesReport>('GET', '/api/worktrees'),
   worktreeStatus: (path: string) => request<WorktreeStatus>('GET', `/api/worktrees/status?path=${enc(path)}`),
+  /** null when gh is unavailable: show the plain link. */
+  prState: (url: string) => request<PrState | null>('GET', `/api/pr-state?url=${enc(url)}`),
   /** Same-origin download, so the session cookie goes with it. */
   exportMarkdownUrl: (id: string) => `/api/session/${enc(id)}/export.md`,
   setConfig: (patch: Partial<AppConfig>) => request<AppConfig>('PUT', '/api/config', patch),

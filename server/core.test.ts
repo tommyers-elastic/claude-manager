@@ -200,6 +200,20 @@ test('PR links that are not https are dropped (they become hrefs in the UI)', ()
   assert.equal(acc.pr?.number, 2)
 })
 
+test('A session keeps every PR it linked, once each, with when it was last mentioned', () => {
+  const acc = newSessionAcc('s')
+  const link = (n: number, at: string) =>
+    applyEntry(acc, { type: 'pr-link', prNumber: n, prUrl: `https://github.com/x/y/pull/${n}`, prRepository: 'x/y', timestamp: at })
+  link(1, '2026-01-01T00:00:00Z')
+  link(2, '2026-01-02T00:00:00Z')
+  link(1, '2026-01-03T00:00:00Z')
+  assert.deepEqual(acc.prs.map((p) => [p.number, p.firstAt, p.lastAt]), [
+    [1, '2026-01-01T00:00:00Z', '2026-01-03T00:00:00Z'],
+    [2, '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z'],
+  ])
+  assert.equal(acc.pr?.number, 1)
+})
+
 test('redaction catches inline credentials without eating the surrounding command', () => {
   assert.equal(redact('curl -s -u elastic:changeme localhost:9200'), 'curl -s -u [redacted] localhost:9200')
   assert.equal(redact('git clone https://bob:hunter2@example.com/r.git'), 'git clone https://[redacted]@example.com/r.git')

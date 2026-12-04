@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { PeekMessage, SessionDetail, SessionRow, WorktreeStatus } from '../../../shared/types.ts'
-import { copyWithToast, isBackground, isLiveInteractive, primaryLabel, primaryLaunch, runLaunch, setMeta } from '../actions.ts'
+import type { PeekMessage, PrState, SessionDetail, SessionRow, WorktreeStatus } from '../../../shared/types.ts'
+import { copyWithToast, safeHttpUrl, isBackground, isLiveInteractive, primaryLabel, primaryLaunch, runLaunch, setMeta } from '../actions.ts'
 import { api } from '../api.ts'
 import { compact, exactTime, relTime, shortModel, shortPath, totalTokens } from '../format.ts'
 import { drawerId, drawerTab, home, now, rowChanged, rows, showToast, view, worktreeFilter } from '../store.ts'
@@ -321,6 +321,61 @@ function WorktreesUsed({ r }: { r: SessionRow }) {
   )
 }
 
+function PullRequests({ r }: { r: SessionRow }) {
+  const [states, setStates] = useState<Map<string, PrState>>(new Map())
+  const key = r.prs.map((p) => p.url).join('\n')
+  useEffect(() => {
+    let live = true
+    setStates(new Map())
+    // Best effort through gh; any failure leaves the plain links.
+    for (const p of r.prs.slice(0, 12))
+      api
+        .prState(p.url)
+        .then((s) => s && live && setStates((m) => new Map(m).set(p.url, s)))
+        .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [r.sessionId, key])
+  if (!r.prs.length) return null
+  const repos = new Set(r.prs.map((p) => p.repository))
+  return (
+    <section>
+      <h3>Pull requests</h3>
+      <ul class="pr-list">
+        {r.prs.map((p, i) => {
+          const href = safeHttpUrl(p.url)
+          const st = states.get(p.url)
+          const state = st ? (st.isDraft && st.state === 'OPEN' ? 'draft' : st.state.toLowerCase()) : null
+          return (
+            <li key={p.url}>
+              <div class="pr-main">
+                {href ? (
+                  <a href={href} target="_blank" rel="noreferrer noopener" class="pr-num">
+                    {repos.size > 1 && <span class="pr-repo">{p.repository.split('/').pop()}</span>}#{p.number}
+                  </a>
+                ) : (
+                  <span class="pr-num">#{p.number}</span>
+                )}
+                {st?.title && (
+                  <span class="pr-title" title={st.title}>
+                    {st.title}
+                  </span>
+                )}
+              </div>
+              <span class="pr-meta">
+                {state && <span class={`pr-state ${state}`}>{state}</span>}
+                {i === 0 && r.prs.length > 1 && <span class="faint">latest</span>}
+                {p.lastAt && <span class="faint" title={exactTime(p.lastAt)}>{relTime(p.lastAt, now.value)}</span>}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
 function Notes({ r }: { r: SessionRow }) {
   const [value, setValue] = useState(r.notes ?? '')
   const [open, setOpen] = useState(!!r.notes)
@@ -393,6 +448,7 @@ function Overview({ r }: { r: SessionRow }) {
           <Clamped text={r.lastMessage} />
         </section>
       )}
+      <PullRequests r={r} />
       <WorktreesUsed r={r} />
       {r.firstPrompt && (
         <section>

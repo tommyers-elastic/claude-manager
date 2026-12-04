@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type {
   AppConfig, Compaction, Context, DerivedStatus, Meta, PeekMessage, ServerEvent, SessionDetail, SessionRow,
-  Subagent, SubagentCounts, SessionWorktree, SubagentStatus, TokenTotals, UsageBucket, UsageReport,
+  SessionPr, Subagent, SubagentCounts, SessionWorktree, SubagentStatus, TokenTotals, UsageBucket, UsageReport,
 } from '../shared/types.ts'
 import type { SubagentMeta } from './indexer.ts'
 import type { LiveEntry } from './live.ts'
@@ -408,6 +408,7 @@ export class Store {
       ...this.gitLocation(cwd),
       gitBranch: acc?.gitBranch ?? null,
       pr: acc?.pr ?? null,
+      prs: prsOf(acc),
       label,
       labelSource,
       firstPrompt: acc?.firstPrompt ?? null,
@@ -649,4 +650,13 @@ export function findRepoRoot(dir: string): string | null {
     d = up
   }
   return null
+}
+
+/** Latest first; the one Claude Code last linked always leads. */
+function prsOf(acc: { pr: { url: string } | null; prs?: SessionPr[] } | null | undefined): SessionPr[] {
+  const list = [...(acc?.prs ?? [])]
+  list.sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''))
+  const i = list.findIndex((p) => p.url === acc?.pr?.url)
+  if (i > 0) list.unshift(...list.splice(i, 1))
+  return list
 }

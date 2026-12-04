@@ -199,6 +199,8 @@ export const now = signal(Date.now())
 setInterval(() => (now.value = Date.now()), 10_000)
 
 export const selectedId = signal<string | null>(null)
+/** The cursor row is highlighted only while its flyout is open or the keyboard is driving. */
+export const keyboardNav = signal(false)
 export const drawerId = signal<string | null>(null)
 export const showStale = signal(false)
 export const showArchived = persisted('cm.showArchived', false)

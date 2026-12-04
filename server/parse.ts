@@ -83,6 +83,7 @@ export interface SessionAcc {
   afterCompact: boolean
   costState: CostState | null
   pr: { number: number; url: string; repository: string } | null
+  prs: { number: number; url: string; repository: string; firstAt: string | null; lastAt: string | null }[]
   continuedIn: string | null
   permissionMode: string | null
   lastTool: { name: string; summary: string; at: string } | null
@@ -101,7 +102,7 @@ export function newSessionAcc(sessionId: string): SessionAcc {
     customTitle: null, agentName: null, aiTitle: null, firstPrompt: null, lastPrompt: null, lastAssistant: null, summary: null,
     firstAt: null, lastAt: null, humanPrompts: 0, assistantMessages: 0, toolCalls: 0,
     tokensByModel: {}, lastModel: null, lastContext: null, lastContextModel: null, contextSeries: [],
-    compactions: [], afterCompact: false, costState: null, pr: null, continuedIn: null, permissionMode: null,
+    compactions: [], afterCompact: false, costState: null, pr: null, prs: [], continuedIn: null, permissionMode: null,
     lastTool: null, filesTouched: [], pendingAgentCalls: [], recentIds: [], requests: 0, daily: {},
   }
 }
@@ -358,6 +359,9 @@ export function applyEntry(acc: SessionAcc, e: Record<string, any>, sink?: Parse
       // Only https links: this ends up as an href in the UI.
       if (typeof e.prNumber === 'number' && str(e.prUrl) && /^https:\/\/[^\s"'<>]+$/.test(e.prUrl)) {
         acc.pr = { number: e.prNumber, url: e.prUrl, repository: str(e.prRepository) ?? '' }
+        const seen = acc.prs.find((p) => p.url === e.prUrl)
+        if (seen) seen.lastAt = at ?? seen.lastAt
+        else if (acc.prs.length < 50) acc.prs.push({ ...acc.pr, firstAt: at, lastAt: at })
       }
       return
     case 'continued-in':
