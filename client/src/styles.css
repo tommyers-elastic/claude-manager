@@ -1737,26 +1737,67 @@ tr.row.moved td {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.spark-wrap {
+  min-width: 0;
+}
 .spark {
-  width: 100%;
-  height: 60px;
   display: block;
+  overflow: visible;
 }
 .spark-line {
   fill: none;
   stroke: var(--accent);
   stroke-width: 1.5;
-  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.spark-grid {
+  stroke: var(--border);
+}
+.spark-base {
+  stroke: var(--border-strong);
+}
+.spark-tick-label {
+  fill: var(--fg-3);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
 }
 .spark-limit {
   stroke: var(--st-error);
-  stroke-dasharray: 3 3;
-  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 4 3;
 }
 .spark-tick {
   stroke: var(--fg-3);
   stroke-dasharray: 2 2;
-  vector-effect: non-scaling-stroke;
+}
+.spark-dot {
+  fill: var(--surface-1);
+  stroke: var(--fg-2);
+  stroke-width: 1.5;
+}
+.spark-legend {
+  margin: 6px 0 0;
+  line-height: 1.6;
+}
+.spark-legend .lg-line,
+.spark-legend .lg-tick,
+.spark-legend .lg-limit {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  margin: 0 4px 0 10px;
+  vertical-align: middle;
+}
+.spark-legend .lg-line:first-child {
+  margin-left: 0;
+}
+.spark-legend .lg-line {
+  border-top: 1.5px solid var(--accent);
+}
+.spark-legend .lg-tick {
+  border-top: 1.5px dotted var(--fg-3);
+}
+.spark-legend .lg-limit {
+  border-top: 1.5px dashed var(--st-error);
 }
 table.mini {
   border-collapse: collapse;

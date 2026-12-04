@@ -75,6 +75,8 @@ export interface Context {
   limit: number | null
   limitSource: 'calibrated' | 'assumed' | null
   pct: number | null
+  /** The model whose limit this is: the one in use at the latest request. */
+  model: string | null
   compactions: number
   lastCompactedAt: string | null
 }
@@ -140,8 +142,10 @@ export interface SessionRow {
   toolCallCount: number
   transcriptBytes: number
 
-  /** Latest model used by the main thread. */
+  /** The most-used model: highest output tokens across the main thread and subagents (ties: the latest). */
   model: string | null
+  /** The model of the most recent main-thread request: what a resumed session starts on. */
+  latestModel: string | null
   /** Every other model used (earlier main-thread models and subagents), excluding `model`. */
   models: string[]
   tokens: TokenTotals // main thread + subagents

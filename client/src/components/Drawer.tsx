@@ -62,33 +62,122 @@ function Copyable({ text, label }: { text: string; label: string }) {
   )
 }
 
+function useWidth<T extends HTMLElement>() {
+  const ref = useRef<T>(null)
+  const [w, setW] = useState(0)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => setW(Math.floor(e.contentRect.width)))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return [ref, w] as const
+}
+
+function niceStep(x: number) {
+  if (x <= 0) return 1
+  const p = 10 ** Math.floor(Math.log10(x))
+  const f = x / p
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p
+}
+
+const axisTime = (t: number, span: number) =>
+  new Date(t).toLocaleString(undefined, span > 36 * 3600e3 ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit' })
+
+/** Context size over the session, with axes. The limit is drawn only when it's one we measured (or it's near the data). */
 function Sparkline({ d }: { d: SessionDetail }) {
+  const [wrap, width] = useWidth<HTMLDivElement>()
   const pts = d.contextSeries
   if (pts.length < 2) return <p class="faint small">Not enough requests for a chart.</p>
-  const W = 320
-  const H = 60
+  const H = 150
+  const M = { top: 8, right: 8, bottom: 20, left: 40 }
+  const plotW = Math.max(0, width - M.left - M.right)
+  const plotH = H - M.top - M.bottom
   const t0 = Date.parse(pts[0][0])
   const t1 = Date.parse(pts[pts.length - 1][0])
   const span = Math.max(1, t1 - t0)
-  const max = Math.max(...pts.map((p) => p[1]), d.row.context.limit ?? 0, 1)
-  const x = (t: number) => ((t - t0) / span) * W
-  const y = (v: number) => H - 2 - (v / max) * (H - 4)
+  const ctx = d.row.context
+  const dataMax = Math.max(...pts.map((p) => p[1]), ...d.compactions.map((c) => c.preTokens ?? 0))
+  // Scale to the data, so an assumed 1M limit can't flatten it. A measured limit always fits.
+  const limitFits = ctx.limit != null && (ctx.limitSource === 'calibrated' || ctx.limit <= dataMax * 1.35)
+  const max = Math.max(dataMax, limitFits && ctx.limit ? ctx.limit : 0, 1)
+  const step = niceStep(max / 3)
+  const top = Math.ceil(max / step) * step
+  const x = (t: number) => M.left + ((t - t0) / span) * plotW
+  const y = (v: number) => M.top + plotH - (v / top) * plotH
   const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(Date.parse(p[0])).toFixed(1)},${y(p[1]).toFixed(1)}`).join('')
-  const limit = d.row.context.limit
+  const yTicks: number[] = []
+  for (let v = 0; v <= top + step / 2; v += step) yTicks.push(v)
+  const nx = Math.max(2, Math.min(5, Math.floor(plotW / 90)))
+  const xTicks = Array.from({ length: nx }, (_, i) => t0 + (span * i) / (nx - 1))
+  const limitModel = ctx.model ? shortModel(ctx.model) : 'this model'
   return (
-    <svg class="spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="Context size over the session">
-      {limit != null && <line class="spark-limit" x1="0" x2={W} y1={y(limit)} y2={y(limit)} />}
-      {d.compactions.map((c, i) => {
-        const t = Date.parse(c.at)
-        if (Number.isNaN(t) || t < t0 || t > t1) return null
-        return (
-          <line key={i} class="spark-tick" x1={x(t)} x2={x(t)} y1="0" y2={H}>
-            <title>{`${c.trigger} compaction ${exactTime(c.at)}`}</title>
-          </line>
-        )
-      })}
-      <path class="spark-line" d={path} />
-    </svg>
+    <div class="spark-wrap" ref={wrap}>
+      {width > 0 && (
+        <svg class="spark" width={width} height={H} role="img" aria-label="Context size over the session">
+          {yTicks.map((v) => (
+            <g key={v}>
+              <line class={v === 0 ? 'spark-base' : 'spark-grid'} x1={M.left} x2={width - M.right} y1={y(v)} y2={y(v)} />
+              <text class="spark-tick-label" x={M.left - 6} y={y(v)} dy="0.32em" text-anchor="end">
+                {v === 0 ? '0' : compact(v)}
+              </text>
+            </g>
+          ))}
+          {xTicks.map((t, i) => (
+            <text
+              key={i}
+              class="spark-tick-label"
+              x={x(t)}
+              y={H - 5}
+              text-anchor={i === 0 ? 'start' : i === nx - 1 ? 'end' : 'middle'}
+            >
+              {axisTime(t, span)}
+            </text>
+          ))}
+          {limitFits && ctx.limit != null && (
+            <g>
+              <line class="spark-limit" x1={M.left} x2={width - M.right} y1={y(ctx.limit)} y2={y(ctx.limit)} />
+              <title>{`${limitModel} limit ${ctx.limit.toLocaleString()} (${ctx.limitSource === 'calibrated' ? 'learned from its automatic compactions' : 'assumed'})`}</title>
+            </g>
+          )}
+          {d.compactions.map((c, i) => {
+            const t = Date.parse(c.at)
+            if (Number.isNaN(t) || t < t0 || t > t1) return null
+            return (
+              <g key={i}>
+                <line class="spark-tick" x1={x(t)} x2={x(t)} y1={M.top} y2={M.top + plotH} />
+                {c.preTokens ? <circle class="spark-dot" cx={x(t)} cy={y(c.preTokens)} r="3" /> : null}
+                <title>{`${c.trigger}${c.idle ? ' (idle)' : ''} compaction ${exactTime(c.at)}${c.preTokens ? `: ${c.preTokens.toLocaleString()} tokens` : ''}${c.postTokens ? ` → ${c.postTokens.toLocaleString()}` : ''}${c.model ? ` (${shortModel(c.model)})` : ''}`}</title>
+              </g>
+            )
+          })}
+          <path class="spark-line" d={path} />
+        </svg>
+      )}
+      <p class="faint small spark-legend">
+        <span class="lg-line" /> context
+        {d.compactions.length > 0 && (
+          <>
+            {' '}
+            <span class="lg-tick" /> compaction
+          </>
+        )}
+        {limitFits && ctx.limit != null && (
+          <>
+            {' '}
+            <span class="lg-limit" /> {limitModel} limit {compact(ctx.limit)}
+            {ctx.limitSource === 'assumed' ? ' (assumed)' : ' (learned)'}
+          </>
+        )}
+        {!limitFits && ctx.limit != null && (
+          <>
+            {' · '}
+            {limitModel} limit assumed {compact(ctx.limit)}: it hasn't auto-compacted yet, so it can't be measured
+          </>
+        )}
+      </p>
+    </div>
   )
 }
 

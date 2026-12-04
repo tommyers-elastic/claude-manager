@@ -293,6 +293,7 @@ export class Store {
       limit,
       limitSource: cal ? 'calibrated' : limit ? 'assumed' : null,
       pct: tokens !== null && limit ? Math.min(100, (tokens / limit) * 100) : null,
+      model,
       compactions: compactions.length,
       lastCompactedAt: compactions.at(-1)?.at ?? null,
     }
@@ -381,9 +382,18 @@ export class Store {
     const mainByModel = acc?.tokensByModel ?? {}
     let tokens = Object.values(mainByModel).reduce(addTokens, emptyTokens())
     const models = new Set(Object.keys(mainByModel))
+    // Output tokens per model across the main thread and subagents: the "most used" model.
+    const outputBy = new Map<string, number>()
+    for (const [m, t] of Object.entries(mainByModel)) outputBy.set(m, (outputBy.get(m) ?? 0) + t.output)
     for (const sub of s.subs.values()) {
-      for (const [m, t] of Object.entries(sub.acc.tokensByModel)) { tokens = addTokens(tokens, t); models.add(m) }
+      for (const [m, t] of Object.entries(sub.acc.tokensByModel)) {
+        tokens = addTokens(tokens, t); models.add(m)
+        outputBy.set(m, (outputBy.get(m) ?? 0) + t.output)
+      }
     }
+    const latestModel = acc?.lastModel ?? null
+    let topModel = latestModel
+    for (const [m, n] of outputBy) if (n > (outputBy.get(topModel ?? '') ?? -1)) topModel = m
 
     const cost = sessionCost(this.pricing, {
       costState: acc?.costState ?? null,
@@ -429,8 +439,9 @@ export class Store {
       messageCount: (acc?.humanPrompts ?? 0) + (acc?.assistantMessages ?? 0),
       toolCallCount: acc?.toolCalls ?? 0,
       transcriptBytes: s.size,
-      model: acc?.lastModel ?? null,
-      models: [...models].filter((m) => m !== acc?.lastModel).sort(),
+      model: topModel,
+      latestModel,
+      models: [...models].filter((m) => m !== topModel).sort(),
       tokens,
       cost,
       context: this.context(acc),
