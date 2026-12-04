@@ -159,6 +159,20 @@ test('the indexer reparses unchanged files after a parser version change, and ap
   assert.equal(seen.at(-1).requests, 2)
   assert.equal(seen.at(-1).humanPrompts, 1)
 
+  // A file rewritten in place with different, longer content must be reparsed
+  // from the start, not continued from the old offset (which would land mid-line).
+  const lineAt = (id: string, at: string) => JSON.stringify(asst(id, at, { input_tokens: 1, output_tokens: 1 })) + '\n'
+  fs.writeFileSync(file, lineAt('x', '2026-02-01T00:00:00Z') + lineAt('y', '2026-02-01T00:00:01Z') + lineAt('z', '2026-02-01T00:00:02Z') + lineAt('w', '2026-02-01T00:00:03Z'))
+  const ix2b = new Indexer(db, [dir], ev)
+  await ix2b.start(); ix2b.stop()
+  assert.equal(seen.at(-1).requests, 4)
+  assert.equal(seen.at(-1).humanPrompts, 0)
+  // Restore the earlier content for the version test below.
+  fs.writeFileSync(file, line('a') + '{"type":"user","message":{"content":"half done"},"timestamp":"2026-01-01T00:00:01Z"}\n' + line('b'))
+  const ix2c = new Indexer(db, [dir], ev)
+  await ix2c.start(); ix2c.stop()
+  assert.equal(seen.at(-1).requests, 2)
+
   // Simulate state written by an older parser: it must be rebuilt, not trusted or skipped.
   db.db.exec(`UPDATE files SET state = json_set(state, '$.v', 1)`)
   seen.length = 0
@@ -167,4 +181,12 @@ test('the indexer reparses unchanged files after a parser version change, and ap
   assert.equal(seen.length, 1)
   assert.equal(seen[0].requests, 2)
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('paths with control characters are refused for terminal commands', async () => {
+  const { SAFE_PATH } = await import('./launcher.ts')
+  assert.ok(SAFE_PATH.test("/Users/me/it's here"))
+  assert.ok(!SAFE_PATH.test('/tmp/x\u0015rm -rf ~\u000f'))
+  assert.ok(!SAFE_PATH.test('/tmp/a\tb'))
+  assert.ok(!SAFE_PATH.test('relative/path'))
 })

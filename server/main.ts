@@ -49,12 +49,15 @@ let pollTimer: NodeJS.Timeout | null = null
 let polling = false
 let pollError: string | null = null
 let lastPoll = 0
+let hookPollTimer: NodeJS.Timeout | null = null
 
 async function poll() {
   if (polling) return
   polling = true
   try {
-    store.setLive(await pollAgents())
+    // The CLI reads one config root; with several, ask each.
+    const live = roots.length > 1 ? (await Promise.all(roots.map((r) => pollAgents(r)))).flat() : await pollAgents()
+    store.setLive(live)
     if (pollError) { pollError = null; console.log('[poll] recovered') }
   } catch (e: any) {
     if (pollError !== e.message) console.error('[poll]', (pollError = e.message))
@@ -117,7 +120,7 @@ const server = createServer({ host: HOST, port: PORT, token, hookToken, dev }, {
     await poll() // decide on the freshest live state
     const row = store.row(id)
     if (!row) return null
-    return launch(row, action, config)
+    return launch(row, action, config, roots)
   },
   open: async (id, target) => {
     const row = store.row(id)
@@ -163,7 +166,8 @@ const server = createServer({ host: HOST, port: PORT, token, hookToken, dev }, {
     if (!ev) return
     store.addHookEvent(ev.sessionId, { event: ev.event, at: new Date().toISOString(), detail: ev.detail })
     // Hooks are a wake-up signal: the CLI stays the source of truth for status.
-    schedulePoll(300)
+    // A burst of events must not keep postponing the poll, so don't reset a pending one.
+    if (!hookPollTimer) hookPollTimer = setTimeout(() => { hookPollTimer = null; void poll() }, 300)
   },
   pricing: () => pricing.table(),
 })

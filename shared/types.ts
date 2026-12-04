@@ -44,6 +44,8 @@ export interface Compaction {
   postTokens: number | null
   /** Compacted while idle (arbitrary size): not used to calibrate limits. */
   idle?: boolean
+  /** Model of the last request before it. */
+  model?: string | null
 }
 
 export type SubagentStatus = 'running' | 'probably_running' | 'done' | 'stopped' | 'unknown'
@@ -63,7 +65,7 @@ export interface Subagent {
 export interface SubagentCounts {
   running: number // includes probably_running
   done: number
-  failed: number // stopped by user or abandoned
+  failed: number // stopped by user
 }
 
 export interface Context {

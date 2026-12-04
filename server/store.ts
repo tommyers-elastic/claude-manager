@@ -10,7 +10,7 @@ import type {
 import type { SubagentMeta } from './indexer.ts'
 import type { LiveEntry } from './live.ts'
 import { addTokens, emptyTokens, localDay, peekEntries, totalTokens, type SessionAcc, type SubagentAcc } from './parse.ts'
-import { baseModel, Pricing, sessionCost } from './pricing.ts'
+import { Pricing, sessionCost } from './pricing.ts'
 import type { UserMeta } from './db.ts'
 
 interface SubState { acc: SubagentAcc; meta: SubagentMeta | null; mtimeMs: number; path: string }
@@ -262,10 +262,11 @@ export class Store {
     const samples = new Map<string, number[]>()
     for (const s of this.sessions.values()) {
       const acc = s.acc
-      if (!acc?.lastModel) continue
+      if (!acc) continue
       for (const c of acc.compactions) {
-        if (c.trigger !== 'auto' || c.idle || !c.preTokens) continue
-        const m = baseModel(acc.lastModel)
+        // Keyed by the exact model in use when it compacted ([1m] variants differ).
+        const m = c.model ?? null
+        if (c.trigger !== 'auto' || c.idle || !c.preTokens || !m) continue
         samples.set(m, [...(samples.get(m) ?? []), c.preTokens])
       }
     }
@@ -282,7 +283,7 @@ export class Store {
   private context(acc: SessionAcc | null): Context {
     const compactions = acc?.compactions ?? []
     const tokens = acc?.lastContext ?? null
-    const model = acc?.lastContextModel ? baseModel(acc.lastContextModel) : null
+    const model = acc?.lastContextModel ?? null
     const cal = model ? this.limits().get(model) : undefined
     const limit = cal ?? (tokens !== null ? this.config.assumedContextLimit : null)
     return {
@@ -387,7 +388,8 @@ export class Store {
     for (const x of subs) {
       if (x.status === 'running' || x.status === 'probably_running') counts.running++
       else if (x.status === 'done') counts.done++
-      else counts.failed++
+      else if (x.status === 'stopped') counts.failed++
+      // 'unknown' (no finished flag, session gone) is neither: not counted.
     }
 
     const mainByModel = acc?.tokensByModel ?? {}

@@ -80,33 +80,63 @@ function osascript(script: string, args: string[]): Promise<{ ok: boolean; out: 
   })
 }
 
-const SAFE_PATH = /^\/[^\0\r\n]*$/
+// No control characters at all: the command is typed into a terminal, where
+// the line editor acts on them even inside quotes (^U kills the line, ^O
+// accepts it, Tab completes).
+export const SAFE_PATH = /^\/[^\x00-\x1f\x7f]*$/
 
-export function buildCommand(row: SessionRow, action: LaunchAction): string | null {
+/** Sessions under a non-default config root need CLAUDE_CONFIG_DIR to be found. */
+function envPrefix(row: SessionRow, defaultRoot: string): string | null {
+  if (!row.configRoot || row.configRoot === defaultRoot) return ''
+  return SAFE_PATH.test(row.configRoot) ? `CLAUDE_CONFIG_DIR=${shellQuote(row.configRoot)} ` : null
+}
+
+export function buildCommand(row: SessionRow, action: LaunchAction, defaultRoot: string): string | null {
   if (!UUID_RE.test(row.sessionId)) return null
+  const env = envPrefix(row, defaultRoot)
+  if (env === null) return null
   if (action === 'attach') {
     if (!row.bgId || !/^[\w-]{1,128}$/.test(row.bgId)) return null
-    return `claude attach ${row.bgId}`
+    return `${env}claude attach ${row.bgId}`
   }
   if (action === 'focus') return null
   if (!row.cwd || !SAFE_PATH.test(row.cwd)) return null
   const fork = action === 'fork' ? ' --fork-session' : ''
-  return `cd ${shellQuote(row.cwd)} && claude --resume ${row.sessionId}${fork}`
+  return `cd ${shellQuote(row.cwd)} && ${env}claude --resume ${row.sessionId}${fork}`
 }
 
-async function stillLive(row: SessionRow): Promise<boolean> {
-  if (row.pid && pidAlive(row.pid)) return true
+const RECENT_WRITE_MS = 2 * 60_000
+
+/**
+ * Could something still be writing this transcript? Any doubt counts as yes:
+ * a live pid, a listed process, a background session still working, or a
+ * transcript written in the last two minutes (catches processes the CLI
+ * doesn't list).
+ */
+async function stillLive(row: SessionRow, roots: string[]): Promise<string | null> {
+  if (row.pid && pidAlive(row.pid)) return `it is running (pid ${row.pid})`
+  if (row.bgState === 'working' || row.bgState === 'blocked') return 'it is a background session that is still running'
   try {
-    const live = await pollAgents()
-    return live.some((e) => e.sessionId === row.sessionId && (e.pid ? pidAlive(e.pid) : e.status !== null))
+    const st = fs.statSync(row.transcriptPath)
+    if (Date.now() - st.mtimeMs < RECENT_WRITE_MS) return 'its transcript was written in the last two minutes'
+  } catch {}
+  try {
+    for (const root of roots) {
+      const live = await pollAgents(roots.length > 1 ? root : undefined)
+      const e = live.find((x) => x.sessionId === row.sessionId)
+      if (!e) continue
+      if (e.pid && pidAlive(e.pid)) return `it is running (pid ${e.pid})`
+      if (e.status !== null || e.bgState === 'working' || e.bgState === 'blocked') return 'Claude Code reports it as active'
+    }
   } catch {
-    // Can't verify: be conservative and treat it as live if it was last seen live.
-    return row.liveStatus !== null
+    if (row.liveStatus !== null) return 'it was last seen live and that can\'t be re-checked'
   }
+  return null
 }
 
-export async function launch(row: SessionRow, action: LaunchAction, config: AppConfig): Promise<LaunchResult> {
-  const command = buildCommand(row, action) ?? (row.cwd ? `cd ${shellQuote(row.cwd)} && claude --resume ${row.sessionId}` : `claude --resume ${row.sessionId}`)
+export async function launch(row: SessionRow, action: LaunchAction, config: AppConfig, roots: string[]): Promise<LaunchResult> {
+  const defaultRoot = roots[0]
+  const command = buildCommand(row, action, defaultRoot) ?? buildCommand(row, 'resume', defaultRoot) ?? `claude --resume ${row.sessionId}`
   const mode = row.permissionMode === 'bypassPermissions' ? ' Note: bypass-permissions mode is not restored on resume.' : ''
 
   if (action === 'focus') {
@@ -124,12 +154,14 @@ export async function launch(row: SessionRow, action: LaunchAction, config: AppC
   }
 
   if (action === 'attach') {
-    if (!buildCommand(row, 'attach')) return { ok: false, message: 'Not a background session.', command }
+    if (!buildCommand(row, 'attach', defaultRoot)) return { ok: false, message: 'Not a background session.', command }
   } else {
     if (!row.cwd || !SAFE_PATH.test(row.cwd)) return { ok: false, message: 'Unknown or unsafe working directory.', command }
     if (!fs.existsSync(row.cwd)) return { ok: false, message: `Directory no longer exists: ${row.cwd}`, command }
-    if (action === 'resume' && (await stillLive(row))) {
-      return { ok: false, message: 'This session is open elsewhere. Resuming would make two processes write one transcript: focus it or fork instead.', command }
+    if (!buildCommand(row, action, defaultRoot)) return { ok: false, message: 'Unsafe characters in the path: copy the command instead.', command }
+    const why = action === 'resume' ? await stillLive(row, roots) : null
+    if (why) {
+      return { ok: false, message: `Not resuming: ${why}. Two processes writing one transcript lose messages, so focus it or fork instead.`, command }
     }
   }
 
@@ -148,7 +180,8 @@ export async function launch(row: SessionRow, action: LaunchAction, config: AppC
 export function openPath(target: 'dir' | 'transcript', row: SessionRow): Promise<{ ok: boolean; message: string }> {
   const p = target === 'dir' ? row.cwd : row.transcriptPath
   if (!p || !SAFE_PATH.test(p) || !fs.existsSync(p)) return Promise.resolve({ ok: false, message: 'Path does not exist.' })
-  const args = target === 'dir' ? [p] : ['-R', p]
+  // -R reveals in Finder rather than opening, so a .app directory can't launch.
+  const args = ['-R', p]
   return new Promise((resolve) => {
     execFile('open', args, { timeout: 10_000 }, (err) => resolve(err ? { ok: false, message: err.message } : { ok: true, message: 'Opened in Finder.' }))
   })

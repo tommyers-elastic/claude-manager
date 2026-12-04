@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { DB_PATH } from './config.ts'
 
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 
 export interface FileRow {
   path: string
@@ -16,6 +16,8 @@ export interface FileRow {
   mtime_ms: number
   size: number
   offset: number
+  /** inode + hash of the bytes before offset: detects a replaced or rewritten file. */
+  fp: string | null
   state: string
 }
 
@@ -65,8 +67,10 @@ export class Db {
         text, session_id UNINDEXED, role UNINDEXED, at UNINDEXED, uuid UNINDEXED,
         tokenize = 'porter unicode61'
       );
-      PRAGMA user_version = ${SCHEMA_VERSION};
     `)
+    // v2: file fingerprints (the CREATE above is the v1 shape, so add it either way).
+    this.db.exec('ALTER TABLE files ADD COLUMN fp TEXT')
+    this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
   }
 
   // ---- files
@@ -76,11 +80,11 @@ export class Db {
   }
 
   putFile(r: FileRow) {
-    this.db.prepare(`INSERT INTO files (path, root, session_id, agent_id, kind, mtime_ms, size, offset, state)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    this.db.prepare(`INSERT INTO files (path, root, session_id, agent_id, kind, mtime_ms, size, offset, fp, state)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(path) DO UPDATE SET mtime_ms = excluded.mtime_ms, size = excluded.size,
-        offset = excluded.offset, state = excluded.state`)
-      .run(r.path, r.root, r.session_id, r.agent_id, r.kind, r.mtime_ms, r.size, r.offset, r.state)
+        offset = excluded.offset, fp = excluded.fp, state = excluded.state`)
+      .run(r.path, r.root, r.session_id, r.agent_id, r.kind, r.mtime_ms, r.size, r.offset, r.fp, r.state)
   }
 
   deleteFile(path: string) {

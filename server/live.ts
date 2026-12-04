@@ -18,9 +18,10 @@ export interface LiveEntry {
   bgState: BgState | null
 }
 
-function run(cmd: string, args: string[], timeoutMs = 15_000): Promise<{ stdout: string; stderr: string; code: number }> {
+function run(cmd: string, args: string[], timeoutMs = 15_000, root?: string): Promise<{ stdout: string; stderr: string; code: number }> {
+  const env = root ? { ...process.env, CLAUDE_CONFIG_DIR: root } : process.env
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, env: process.env }, (err, stdout, stderr) => {
+    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, env }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as any).code === 'number' ? (err as any).code : 1) : 0
       resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? '') || (err && !stdout ? String(err.message) : ''), code })
     })
@@ -54,14 +55,15 @@ export function parseAgents(json: string): LiveEntry[] {
   return out
 }
 
-export async function pollAgents(): Promise<LiveEntry[]> {
-  const r = await run('claude', ['agents', '--json', '--all'])
+/** Poll one config root (CLAUDE_CONFIG_DIR may name several; the CLI takes one). */
+export async function pollAgents(root?: string): Promise<LiveEntry[]> {
+  const r = await run('claude', ['agents', '--json', '--all'], 15_000, root)
   if (r.code !== 0) throw new Error(`claude agents failed (${r.code}): ${r.stderr.slice(0, 300)}`)
   return parseAgents(r.stdout)
 }
 
-export async function daemonStatus(): Promise<DaemonHealth> {
-  const r = await run('claude', ['daemon', 'status'], 10_000)
+export async function daemonStatus(root?: string): Promise<DaemonHealth> {
+  const r = await run('claude', ['daemon', 'status'], 10_000, root)
   const text = (r.stdout || r.stderr).trim()
   const first = text.split('\n')[0] ?? ''
   const running = r.code === 0 && !/not running/i.test(first)

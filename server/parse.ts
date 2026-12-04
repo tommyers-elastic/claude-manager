@@ -53,7 +53,7 @@ export interface PendingAgentCall {
 }
 
 export interface SessionAcc {
-  v: 5
+  v: 6
   sessionId: string
   cwd: string | null
   gitBranch: string | null
@@ -95,7 +95,7 @@ export interface SessionAcc {
 
 export function newSessionAcc(sessionId: string): SessionAcc {
   return {
-    v: 5, sessionId, cwd: null, gitBranch: null, version: null, entrypoint: null, isBackground: false,
+    v: 6, sessionId, cwd: null, gitBranch: null, version: null, entrypoint: null, isBackground: false,
     customTitle: null, agentName: null, aiTitle: null, firstPrompt: null, lastPrompt: null, summary: null,
     firstAt: null, lastAt: null, humanPrompts: 0, assistantMessages: 0, toolCalls: 0,
     tokensByModel: {}, lastModel: null, lastContext: null, lastContextModel: null, contextSeries: [],
@@ -313,6 +313,7 @@ export function applyEntry(acc: SessionAcc, e: Record<string, any>, sink?: Parse
         acc.compactions.push({
           at: at ?? acc.lastAt ?? '',
           trigger: trig === 'auto' || trig === 'manual' ? trig : 'unknown',
+          model: acc.lastContextModel,
           preTokens: typeof md?.preTokens === 'number' ? md.preTokens : null,
           postTokens: typeof md?.postTokens === 'number' ? md.postTokens : null,
         })

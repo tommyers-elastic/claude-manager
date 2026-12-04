@@ -1,6 +1,7 @@
 // Discovers and incrementally parses transcripts. Read-only with respect to
 // Claude's files: it only ever stats, reads and watches them.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Db, FileRow } from './db.ts'
@@ -12,7 +13,7 @@ import {
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const AGENT_RE = /^agent-([A-Za-z0-9_-]{1,64})\.jsonl$/
 const CHUNK = 4 * 1024 * 1024
-const SESSION_ACC_V = 5
+const SESSION_ACC_V = 6
 const SUB_ACC_V = 2
 
 export interface SubagentMeta {
@@ -75,12 +76,14 @@ export class Indexer {
     const found = this.discover()
     const live = new Set(found.map((f) => f.path))
     // Forget files that vanished while we weren't running.
-    for (const p of [...this.rows.keys()]) if (!live.has(p)) this.forget(p)
+    for (const p of [...this.rows.keys()]) if (!live.has(p) && isGone(p)) this.forget(p)
     // Emit cached state first so the UI is populated instantly on restart.
     for (const f of found) {
       const row = this.rows.get(f.path)
       if (row) this.emitCached(f, row)
     }
+    // Watch first so changes during a long initial pass aren't missed.
+    this.watch()
     found.sort((a, b) => b.mtimeMs - a.mtimeMs)
     // Main transcripts before subagents of the same recency.
     let done = 0
@@ -91,7 +94,6 @@ export class Indexer {
       if (done % 10 === 0 || done === found.length) this.ev.progress(done, found.length)
       await new Promise((r) => setImmediate(r)) // keep the server responsive
     }
-    this.watch()
     this.reconcileTimer = setInterval(() => this.reconcile(), 60_000)
   }
 
@@ -204,10 +206,8 @@ export class Indexer {
     const found = this.discover()
     const live = new Set(found.map((f) => f.path))
     for (const p of [...this.rows.keys()]) {
-      if (!live.has(p)) {
-        const r = this.rows.get(p)!
-        void this.enqueue(async () => this.forget(p, r))
-      }
+      // Only forget files that are really gone (a failed directory read is not deletion).
+      if (!live.has(p)) void this.enqueue(async () => { if (isGone(p)) this.forget(p) })
     }
     for (const f of found) {
       const r = this.rows.get(f.path)
@@ -239,7 +239,7 @@ export class Indexer {
   private async process(f: Found, fromWatch = false) {
     if (f.size < 0) {
       // Deleted (subagent meta-only changes also land here if the jsonl is gone).
-      this.forget(f.path)
+      if (isGone(f.path)) this.forget(f.path)
       return
     }
     const row = this.rows.get(f.path)
@@ -261,8 +261,8 @@ export class Indexer {
       try { acc = JSON.parse(row.state) } catch { acc = null }
       offset = row.offset
       const versionOk = isMain ? acc?.v === SESSION_ACC_V : acc?.v === SUB_ACC_V
-      // Shrunk or rewritten file, or a parser upgrade: start over.
-      if (!versionOk || f.size < row.offset) { acc = null; offset = 0 }
+      // Parser upgrade, shrunk file, or a replaced/rewritten file: start over.
+      if (!versionOk || f.size < row.offset || (await fingerprint(f.path, row.offset)) !== row.fp) { acc = null; offset = 0 }
     }
     if (!acc) {
       acc = isMain ? newSessionAcc(f.sessionId) : newSubagentAcc(f.agentId!)
@@ -311,7 +311,7 @@ export class Indexer {
 
     const newRow: FileRow = {
       path: f.path, root: f.root, session_id: f.sessionId, agent_id: f.agentId, kind: isMain ? 'main' : 'sub',
-      mtime_ms: f.mtimeMs, size: f.size, offset, state: JSON.stringify(acc),
+      mtime_ms: f.mtimeMs, size: f.size, offset, fp: await fingerprint(f.path, offset), state: JSON.stringify(acc),
     }
     this.db.tx(() => {
       this.db.putFile(newRow)
@@ -363,6 +363,27 @@ async function readLine(fh: fs.promises.FileHandle, start: number, end: number):
     if (pos - start > 256 * 1024 * 1024) return null // absurd line: give up
   }
   return null
+}
+
+function isGone(p: string): boolean {
+  try { fs.lstatSync(p); return false } catch (e: any) { return e?.code === 'ENOENT' || e?.code === 'ENOTDIR' }
+}
+
+/** inode + hash of the 64 bytes before offset. Changes if the file was replaced or rewritten. */
+async function fingerprint(p: string, offset: number): Promise<string | null> {
+  let fh: fs.promises.FileHandle | null = null
+  try {
+    fh = await fs.promises.open(p, 'r')
+    const st = await fh.stat()
+    const len = Math.min(64, offset)
+    const buf = Buffer.alloc(len)
+    if (len) await fh.read(buf, 0, len, offset - len)
+    return `${st.ino}:${crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16)}`
+  } catch {
+    return null
+  } finally {
+    await fh?.close()
+  }
 }
 
 function safeReaddir(dir: string): fs.Dirent[] {

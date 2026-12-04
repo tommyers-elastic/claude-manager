@@ -34,9 +34,15 @@ interface HookHandler { type?: string; url?: string; [k: string]: unknown }
 interface MatcherGroup { matcher?: string; hooks?: HookHandler[]; [k: string]: unknown }
 type Settings = { hooks?: Record<string, MatcherGroup[]>; [k: string]: unknown }
 
-const isOurs = (h: HookHandler, port: number) => h?.type === 'http' && typeof h.url === 'string' && h.url.startsWith(hookUrlPrefix(port))
+/** Ours on any port, so entries left behind by a port change can still be removed. */
+const OUR_URL = /^http:\/\/127\.0\.0\.1:\d{1,5}\/hook\/[A-Za-z0-9_-]{32,}$/
+const isOurs = (h: HookHandler, _port?: number) => h?.type === 'http' && typeof h.url === 'string' && OUR_URL.test(h.url)
 
-export function settingsPath(root: string) { return path.join(root, 'settings.json') }
+/** The real file, so a symlinked settings.json (dotfiles) is edited in place, not replaced. */
+export function settingsPath(root: string) {
+  const p = path.join(root, 'settings.json')
+  try { return fs.realpathSync(p) } catch { return p }
+}
 
 function readSettings(file: string): { raw: string; data: Settings } {
   let raw = ''
@@ -88,11 +94,15 @@ export function plan(root: string, port: number, token: string, install: boolean
   const file = settingsPath(root)
   const { raw, data } = readSettings(file)
   const next = install ? withOurs(data, port, token) : withoutOurs(data, port)
-  const after = JSON.stringify(next, null, 2) + '\n'
+  // Keep the file's own indentation so the diff is only our change.
+  const indent = /\n([ \t]+)"/.exec(raw)?.[1] ?? '  '
+  const after = JSON.stringify(next, null, indent) + '\n'
   const before = raw || '{}\n'
   // The diff shown in the UI must not reveal the hook token.
-  const mask = (s: string) => s.replaceAll(token, '<hook-token>')
-  return { file, before, after, diff: lineDiff(mask(before), mask(after)), changed: before.trimEnd() !== after.trimEnd() }
+  const mask = (s: string) => s.replace(/(\/hook\/)[A-Za-z0-9_-]{32,}/g, '$1<hook-token>')
+  // Semantic comparison: never rewrite a file only to reformat it.
+  const changed = JSON.stringify(data) !== JSON.stringify(next)
+  return { file, before, after, diff: changed ? lineDiff(mask(before), mask(after)) : '', changed }
 }
 
 export function apply(root: string, port: number, token: string, install: boolean): { ok: boolean; message: string; backupPath?: string } {
