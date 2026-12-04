@@ -295,13 +295,8 @@ const COLUMNS: Column[] = [
     title: 'Model',
     cell: (r) => {
       const others = r.models.filter((m) => m !== r.model)
-      const tip = [
-        r.model && `Most used (by output tokens): ${shortModel(r.model)}`,
-        r.latestModel && r.latestModel !== r.model ? `Latest request: ${shortModel(r.latestModel)}` : '',
-        others.length ? `Also used: ${others.map(shortModel).join(', ')}` : '',
-      ]
       return (
-        <span title={tip.filter(Boolean).join('\n')}>
+        <span title={[r.model, others.length ? `Also used: ${others.map(shortModel).join(', ')}` : ''].filter(Boolean).join('\n')}>
           <ModelName model={r.model} />
           {others.length > 0 && <span class="faint"> +{others.length}</span>}
         </span>

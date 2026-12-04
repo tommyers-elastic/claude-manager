@@ -142,10 +142,8 @@ export interface SessionRow {
   toolCallCount: number
   transcriptBytes: number
 
-  /** The most-used model: highest output tokens across the main thread and subagents (ties: the latest). */
+  /** Latest model used by the main thread: a switch mid-session shows here. */
   model: string | null
-  /** The model of the most recent main-thread request: what a resumed session starts on. */
-  latestModel: string | null
   /** Every other model used (earlier main-thread models and subagents), excluding `model`. */
   models: string[]
   tokens: TokenTotals // main thread + subagents
