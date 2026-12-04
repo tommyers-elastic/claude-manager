@@ -235,7 +235,7 @@ export function showToast(text: string, command?: string) {
 /** Columns after the session title (which always shows). */
 export const COLUMN_IDS = ['model', 'subagents', 'context', 'tokens', 'cost', 'size', 'kind', 'age', 'activity'] as const
 export type ColumnId = (typeof COLUMN_IDS)[number]
-export const hiddenColumns = persisted<ColumnId[]>('cm.hiddenColumns.v2', ['tokens', 'size', 'kind', 'age'])
+export const hiddenColumns = persisted<ColumnId[]>('cm.hiddenColumns.v3', ['size', 'kind', 'age'])
 
 // ---------------------------------------------------------------------------
 // Derived lists
