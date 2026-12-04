@@ -159,16 +159,11 @@ export function ContextBar({ r, wide }: { r: SessionRow; wide?: boolean }) {
       {spark ? (
         <Spark trend={trend} limit={c.limit} level={level} pct={pct} />
       ) : (
-        <span class={`ctx-bar${wide ? '' : ' in-list'}`} aria-hidden="true">
+        <span class="ctx-bar" aria-hidden="true">
           <span class={`ctx-fill ${level}`} style={{ width: `${Math.min(100, pct ?? 0)}%` }} />
         </span>
       )}
-      {pct != null ? <span class="num ctx-pct">{Math.round(pct)}%</span> : (
-        <span class="num ctx-pct ctx-tok">
-          {compact(c.tokens)}
-          <span class="ctx-unit"> tok</span>
-        </span>
-      )}
+      {pct != null ? <span class="num ctx-pct">{Math.round(pct)}%</span> : <span class="num">{compact(c.tokens)}</span>}
       {wide && <span class="faint">{compact(c.tokens)} tokens</span>}
     </span>
   )

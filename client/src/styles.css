@@ -1297,15 +1297,6 @@ tr.row.selected .row-actions,
 .ctx-pct {
   min-width: 2.6em;
 }
-/* Token count when there's no limit to take a percentage of: the unit keeps "21k" from reading as 21%. */
-.ctx-unit {
-  color: var(--fg-3);
-  font-size: 0.85em;
-  line-height: 1;
-}
-.ctx-bar.in-list {
-  width: 60px; /* same width as the sparkline, so the number lines up either way */
-}
 .ctx-spark {
   flex: none;
   display: block;
