@@ -74,7 +74,10 @@ function schedulePoll(delay = config.pollMs) {
     pollTimer = null
     if (store.clientCount > 0) await poll()
     // With no tab open, check rarely so a newly opened tab starts from fresh data.
-    schedulePoll(store.clientCount > 0 ? config.pollMs : 60_000)
+    // With hooks installed, events trigger immediate polls, so the regular one
+    // is only a reconciliation pass and can back off.
+    const every = store.meta.hooksInstalled ? Math.max(config.pollMs, 8000) : config.pollMs
+    schedulePoll(store.clientCount > 0 ? every : 60_000)
   }, delay)
 }
 
