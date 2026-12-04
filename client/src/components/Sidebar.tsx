@@ -87,7 +87,7 @@ export function Sidebar() {
       <div class="side-head">
         <h1 class="brand">
           <Logo />
-          <span>Claude sessions</span>
+          <span>Claude Manager</span>
         </h1>
         <button
           class="icon-btn collapse-btn"

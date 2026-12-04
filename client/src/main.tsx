@@ -31,7 +31,7 @@ import './styles.css'
 let lastFavicon = -1
 effect(() => {
   const n = statusCounts.value.needs_you ?? 0
-  document.title = n ? `(${n}) Claude sessions` : 'Claude sessions'
+  document.title = n ? `(${n}) Claude Manager` : 'Claude Manager'
   if (n === lastFavicon) return
   lastFavicon = n
   const c = document.createElement('canvas')
