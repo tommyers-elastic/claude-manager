@@ -108,12 +108,13 @@ const SPARK_W = 60
 const SPARK_H = 18
 
 /**
- * Context over the session as a tiny area chart. The shape is the point (each
- * compaction is a drop); the level is the percentage beside it. Scaled to the
+ * Context over the session as a tiny line chart on a gauge: the line is the
+ * history (each compaction is a drop), the shaded fill behind it is how full
+ * the context is now, and the percentage beside it says the same in numbers. Scaled to the
  * session's own peak, with a floor at 40% of the limit so a barely-used
  * session doesn't look full.
  */
-function Spark({ trend, limit, level }: { trend: number[]; limit: number | null; level: string }) {
+function Spark({ trend, limit, level, pct }: { trend: number[]; limit: number | null; level: string; pct: number | null }) {
   const scale = Math.max(...trend, (limit ?? 0) * 0.4, 1)
   const pad = 1.5
   const x = (i: number) => pad + (i * (SPARK_W - 2 * pad)) / (trend.length - 1)
@@ -122,7 +123,8 @@ function Spark({ trend, limit, level }: { trend: number[]; limit: number | null;
   const end = trend[trend.length - 1]
   return (
     <svg class={`ctx-spark ${level}`} width={SPARK_W} height={SPARK_H} viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} aria-hidden="true">
-      <path class="area" d={`${line}L${x(trend.length - 1).toFixed(1)},${SPARK_H - pad}L${pad},${SPARK_H - pad}Z`} />
+      <rect class="track" x="0" y="0" width={SPARK_W} height={SPARK_H} rx="3" />
+      {pct != null && <rect class="gauge" x="0" y="0" width={(Math.min(100, pct) / 100) * SPARK_W} height={SPARK_H} rx="3" />}
       <path class="line" d={line} />
       <circle class="dot" cx={x(trend.length - 1)} cy={y(end)} r="1.8" />
     </svg>
@@ -152,7 +154,7 @@ export function ContextBar({ r, wide }: { r: SessionRow; wide?: boolean }) {
   return (
     <span class="ctx" title={title}>
       {spark ? (
-        <Spark trend={trend} limit={c.limit} level={level} />
+        <Spark trend={trend} limit={c.limit} level={level} pct={pct} />
       ) : (
         <span class="ctx-bar" aria-hidden="true">
           <span class={`ctx-fill ${level}`} style={{ width: `${Math.min(100, pct ?? 0)}%` }} />

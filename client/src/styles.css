@@ -1308,9 +1308,11 @@ tr.row.selected .row-actions,
 .ctx-spark.danger {
   --spark: var(--st-error);
 }
-.ctx-spark .area {
-  fill: color-mix(in srgb, var(--spark) 16%, transparent);
-  stroke: none;
+.ctx-spark .track {
+  fill: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+.ctx-spark .gauge {
+  fill: color-mix(in srgb, var(--spark) 26%, transparent);
 }
 .ctx-spark .line {
   fill: none;
