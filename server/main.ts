@@ -1,0 +1,216 @@
+// claude-manager: a local dashboard of every Claude Code session on this machine.
+// One process, bound to 127.0.0.1. See docs/spec.md.
+
+import type { AppConfig, LaunchAction } from '../shared/types.ts'
+import {
+  APP_DIR, claudeRoots, ensureAppDir, HOST, loadConfig, loadToken, PORT, readRetentionDays, sanitizeConfig, saveConfig,
+} from './config.ts'
+import { Db } from './db.ts'
+import * as hooks from './hooks.ts'
+import { Indexer } from './indexer.ts'
+import { launch, openPath } from './launcher.ts'
+import { claudeVersion, daemonStatus, pollAgents, ttyOf } from './live.ts'
+import { Pricing } from './pricing.ts'
+import { search } from './search.ts'
+import { Store } from './store.ts'
+import { createServer } from './http.ts'
+
+const dev = process.argv.includes('--dev')
+const noOpen = process.argv.includes('--no-open')
+
+ensureAppDir()
+const token = loadToken()
+const hookToken = hooks.loadHookToken()
+let config = loadConfig()
+const roots = claudeRoots()
+const primaryRoot = roots[0]
+const db = new Db()
+const pricing = new Pricing()
+pricing.setSeeds(config.seedPrices)
+const store = new Store(config, pricing, db.allMeta())
+store.meta.retentionDays = readRetentionDays(primaryRoot)
+store.meta.hooksInstalled = hooks.hooksInstalled(primaryRoot, PORT)
+
+const indexer = new Indexer(db, roots, {
+  session: (i) => store.setSession(i),
+  subagent: (i) => store.setSubagent(i),
+  removed: (i) => store.removed(i.sessionId, i.agentId),
+  progress: (done, total) => {
+    store.meta.indexing = done >= total ? null : { done, total }
+    if (done % 50 === 0 || done >= total) store.emitMeta()
+  },
+})
+indexer.excludeDirs = config.excludeDirs
+indexer.searchToolOutput = config.searchToolOutput
+
+// ---- live polling: only while a tab is open (or right after a hook event)
+
+let pollTimer: NodeJS.Timeout | null = null
+let polling = false
+let pollError: string | null = null
+let lastPoll = 0
+
+async function poll() {
+  if (polling) return
+  polling = true
+  try {
+    store.setLive(await pollAgents())
+    if (pollError) { pollError = null; console.log('[poll] recovered') }
+  } catch (e: any) {
+    if (pollError !== e.message) console.error('[poll]', (pollError = e.message))
+  } finally {
+    polling = false
+    lastPoll = Date.now()
+    store.flush()
+  }
+}
+
+function schedulePoll(delay = config.pollMs) {
+  if (pollTimer) clearTimeout(pollTimer)
+  pollTimer = setTimeout(async () => {
+    pollTimer = null
+    if (store.clientCount > 0) await poll()
+    // With no tab open, check rarely so a newly opened tab starts from fresh data.
+    schedulePoll(store.clientCount > 0 ? config.pollMs : 60_000)
+  }, delay)
+}
+
+let daemonTimer: NodeJS.Timeout | null = null
+async function checkDaemon() {
+  try { store.meta.daemon = await daemonStatus() } catch {}
+  store.emitMeta()
+}
+
+// ---- HTTP
+
+const server = createServer({ host: HOST, port: PORT, token, hookToken, dev }, {
+  snapshot: () => store.snapshot(),
+  since: (v) => store.since(v),
+  subscribe: (fn) => store.subscribe(fn),
+  onClientsChanged: () => {
+    // A tab just connected and data may be stale: poll now.
+    if (store.clientCount > 0 && Date.now() - lastPoll > 1000) { void poll(); schedulePoll() }
+  },
+  detail: async (id) => {
+    const row = store.row(id)
+    if (!row) return null
+    const tty = row.pid ? await ttyOf(row.pid) : null
+    return store.detail(id, tty)
+  },
+  setMeta: (id, patch) => {
+    if (!store.row(id)) return null
+    const cur = store.getUserMeta(id)
+    const str = (v: unknown, max: number) => (typeof v === 'string' ? (v.trim() ? v.slice(0, max) : null) : undefined)
+    const next = {
+      session_id: id,
+      pinned: typeof patch.pinned === 'boolean' ? (patch.pinned ? 1 : 0) : cur.pinned,
+      archived: typeof patch.archived === 'boolean' ? (patch.archived ? 1 : 0) : cur.archived,
+      label: 'userLabel' in patch ? (str(patch.userLabel, 200) ?? null) : cur.label,
+      notes: 'notes' in patch ? (str(patch.notes, 20_000) ?? null) : cur.notes,
+    }
+    db.putMeta(next)
+    store.setUserMeta(next)
+    store.flush()
+    return store.row(id)
+  },
+  launch: async (id, action: LaunchAction) => {
+    await poll() // decide on the freshest live state
+    const row = store.row(id)
+    if (!row) return null
+    return launch(row, action, config)
+  },
+  open: async (id, target) => {
+    const row = store.row(id)
+    return row ? openPath(target, row) : null
+  },
+  search: (q, limit) => search(db, store.snapshot().sessions, q, limit),
+  setConfig: (patch) => {
+    const prev = config
+    config = sanitizeConfig(patch as AppConfig & Record<string, unknown>, config)
+    saveConfig(config)
+    store.config = config
+    pricing.setSeeds(config.seedPrices)
+    indexer.excludeDirs = config.excludeDirs
+    indexer.searchToolOutput = config.searchToolOutput
+    if (JSON.stringify(prev.excludeDirs) !== JSON.stringify(config.excludeDirs) || prev.searchToolOutput !== config.searchToolOutput) {
+      void indexer.reindexAll()
+    }
+    store.touchAll()
+    store.emitMeta()
+    return config
+  },
+  hooksStatus: () => {
+    try {
+      const install = !store.meta.hooksInstalled
+      const p = hooks.plan(primaryRoot, PORT, hookToken, install)
+      return { installed: store.meta.hooksInstalled, settingsPath: p.file, diff: p.diff }
+    } catch (e: any) {
+      return { installed: store.meta.hooksInstalled, settingsPath: hooks.settingsPath(primaryRoot), diff: '', error: e.message }
+    }
+  },
+  hooksApply: (install) => {
+    try {
+      const r = hooks.apply(primaryRoot, PORT, hookToken, install)
+      store.meta.hooksInstalled = hooks.hooksInstalled(primaryRoot, PORT)
+      store.emitMeta()
+      return r
+    } catch (e: any) {
+      return { ok: false, message: e.message }
+    }
+  },
+  hook: (body) => {
+    const ev = hooks.parseHookEvent(body)
+    if (!ev) return
+    store.addHookEvent(ev.sessionId, { event: ev.event, at: new Date().toISOString(), detail: ev.detail })
+    // Hooks are a wake-up signal: the CLI stays the source of truth for status.
+    schedulePoll(300)
+  },
+  pricing: () => pricing.table(),
+})
+
+server.on('error', (e: any) => {
+  if (e.code === 'EADDRINUSE') {
+    console.error(`Port ${PORT} is in use. Is claude-manager already running? (set CLAUDE_MANAGER_PORT to change it)`)
+    process.exit(1)
+  }
+  throw e
+})
+
+server.listen(PORT, HOST, async () => {
+  const url = `http://${HOST}:${PORT}/?t=${token}`
+  console.log(`claude-manager listening on http://${HOST}:${PORT}`)
+  console.log(`Open: ${url}`)
+  console.log(`Data: ${APP_DIR}   Transcripts: ${roots.join(', ')}`)
+  if (!dev && !noOpen && process.platform === 'darwin') {
+    const { execFile } = await import('node:child_process')
+    execFile('open', [url], () => {})
+  }
+
+  claudeVersion().then((v) => { store.meta.claudeVersion = v; store.emitMeta() })
+  void checkDaemon()
+  daemonTimer = setInterval(() => { if (store.clientCount > 0) void checkDaemon() }, 60_000)
+
+  const t0 = Date.now()
+  await poll()
+  await indexer.start()
+  store.flush()
+  store.ready = true // only alert on changes from here on
+  console.log(`Indexed in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
+  schedulePoll()
+  // Time moves sessions from recent to stale; re-derive periodically.
+  setInterval(() => {
+    store.meta.retentionDays = readRetentionDays(primaryRoot)
+    store.meta.hooksInstalled = hooks.hooksInstalled(primaryRoot, PORT)
+    store.touchAll()
+  }, 60_000)
+})
+
+function shutdown() {
+  indexer.stop()
+  if (daemonTimer) clearInterval(daemonTimer)
+  server.close()
+  try { db.close() } catch {}
+  process.exit(0)
+}
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)

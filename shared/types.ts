@@ -42,6 +42,8 @@ export interface Compaction {
   trigger: 'auto' | 'manual' | 'unknown'
   preTokens: number | null
   postTokens: number | null
+  /** Compacted while idle (arbitrary size): not used to calibrate limits. */
+  idle?: boolean
 }
 
 export type SubagentStatus = 'running' | 'probably_running' | 'done' | 'stopped' | 'unknown'

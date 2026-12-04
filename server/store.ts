@@ -1,0 +1,533 @@
+// In-memory merge of transcript, live and hook data into SessionRows, with a
+// monotonically versioned event stream for the browser.
+
+import fs from 'node:fs'
+import path from 'node:path'
+import type {
+  AppConfig, Compaction, Context, DerivedStatus, Meta, PeekMessage, ServerEvent, SessionDetail, SessionRow,
+  Subagent, SubagentCounts, SubagentStatus, TokenTotals,
+} from '../shared/types.ts'
+import type { SubagentMeta } from './indexer.ts'
+import type { LiveEntry } from './live.ts'
+import { addTokens, emptyTokens, localDay, peekEntries, totalTokens, type SessionAcc, type SubagentAcc } from './parse.ts'
+import { baseModel, Pricing, sessionCost } from './pricing.ts'
+import type { UserMeta } from './db.ts'
+
+interface SubState { acc: SubagentAcc; meta: SubagentMeta | null; mtimeMs: number; path: string }
+interface HookEvent { event: string; at: string; detail?: string }
+
+interface SessionState {
+  sessionId: string
+  root: string | null
+  projectDir: string | null
+  path: string | null
+  size: number
+  mtimeMs: number
+  acc: SessionAcc | null
+  subs: Map<string, SubState>
+  live: LiveEntry | null
+  hooks: HookEvent[]
+}
+
+const RUNNING_MS = 2 * 60_000
+const PROBABLY_RUNNING_MS = 30 * 60_000
+const HOOK_FRESH_MS = 10 * 60_000
+const REPLAY = 2000
+
+const iso = (ms: number) => new Date(ms).toISOString()
+const maxIso = (...xs: (string | null | undefined)[]) =>
+  xs.filter((x): x is string => !!x).reduce<string | null>((a, b) => (!a || b > a ? b : a), null)
+
+export class Store {
+  private sessions = new Map<string, SessionState>()
+  private rows = new Map<string, SessionRow>()
+  private rowJson = new Map<string, string>()
+  private log: ServerEvent[] = []
+  private listeners = new Set<(e: ServerEvent) => void>()
+  version = 0
+  ready = false
+  private notified = new Map<string, Set<string>>() // sessionId -> fired alert keys
+  private gitCache = new Map<string, { repo: string | null; at: number }>()
+  private existsCache = new Map<string, { v: boolean; at: number }>()
+
+  meta: Omit<Meta, 'version' | 'config' | 'tokensToday' | 'oldestTranscriptAt'> = {
+    daemon: null, retentionDays: 30, indexing: null, hooksInstalled: false, claudeVersion: null,
+  }
+
+  config: AppConfig
+  pricing: Pricing
+  private userMeta: Map<string, UserMeta>
+
+  constructor(config: AppConfig, pricing: Pricing, userMeta: Map<string, UserMeta>) {
+    this.config = config
+    this.pricing = pricing
+    this.userMeta = userMeta
+  }
+
+  // ---- inputs
+
+  private state(sessionId: string): SessionState {
+    let s = this.sessions.get(sessionId)
+    if (!s) {
+      s = { sessionId, root: null, projectDir: null, path: null, size: 0, mtimeMs: 0, acc: null, subs: new Map(), live: null, hooks: [] }
+      this.sessions.set(sessionId, s)
+    }
+    return s
+  }
+
+  setSession(i: { sessionId: string; root: string; projectDir: string; path: string; size: number; mtimeMs: number; acc: SessionAcc }) {
+    const s = this.state(i.sessionId)
+    Object.assign(s, { root: i.root, projectDir: i.projectDir, path: i.path, size: i.size, mtimeMs: i.mtimeMs, acc: i.acc })
+    const cs = i.acc.costState
+    if (cs) for (const [m, u] of Object.entries(cs.modelUsage)) this.pricing.addSample(m, u.tokens, u.costUSD)
+    this.touch(i.sessionId)
+  }
+
+  setSubagent(i: { sessionId: string; agentId: string; path: string; mtimeMs: number; acc: SubagentAcc; meta: SubagentMeta | null }) {
+    const s = this.state(i.sessionId)
+    s.subs.set(i.agentId, { acc: i.acc, meta: i.meta, mtimeMs: i.mtimeMs, path: i.path })
+    this.touch(i.sessionId)
+  }
+
+  removed(sessionId: string, agentId: string | null) {
+    const s = this.sessions.get(sessionId)
+    if (!s) return
+    if (agentId) s.subs.delete(agentId)
+    else { s.acc = null; s.path = null }
+    if (!s.acc && !s.live && s.subs.size === 0) {
+      this.sessions.delete(sessionId)
+      if (this.rows.delete(sessionId)) {
+        this.rowJson.delete(sessionId)
+        this.emit({ type: 'remove', version: ++this.version, sessionIds: [sessionId] })
+      }
+      return
+    }
+    this.touch(sessionId)
+  }
+
+  setLive(entries: LiveEntry[]) {
+    const seen = new Set<string>()
+    for (const e of entries) {
+      seen.add(e.sessionId)
+      const s = this.state(e.sessionId)
+      const prev = s.live
+      s.live = e
+      if (this.ready && this.config.notifyNeedsYou && e.status === 'waiting' && prev?.status !== 'waiting') {
+        this.notify('needs_you', e.sessionId, `${e.waitingFor ?? 'waiting'}`)
+      }
+      if (JSON.stringify(prev) !== JSON.stringify(e)) this.touch(e.sessionId)
+    }
+    for (const s of this.sessions.values()) {
+      if (s.live && !seen.has(s.sessionId)) {
+        s.live = null
+        if (!s.acc && s.subs.size === 0) this.removed(s.sessionId, null)
+        else this.touch(s.sessionId)
+      }
+    }
+  }
+
+  addHookEvent(sessionId: string, ev: HookEvent) {
+    const s = this.state(sessionId)
+    s.hooks.push(ev)
+    if (s.hooks.length > 50) s.hooks.splice(0, s.hooks.length - 50)
+    this.touch(sessionId)
+  }
+
+  setUserMeta(m: UserMeta) {
+    this.userMeta.set(m.session_id, m)
+    this.touch(m.session_id)
+  }
+  getUserMeta(sessionId: string): UserMeta {
+    return this.userMeta.get(sessionId) ?? { session_id: sessionId, pinned: 0, archived: 0, label: null, notes: null }
+  }
+
+  has(sessionId: string) { return this.sessions.has(sessionId) }
+
+  // ---- outputs
+
+  subscribe(fn: (e: ServerEvent) => void) {
+    this.listeners.add(fn)
+    return () => this.listeners.delete(fn)
+  }
+  get clientCount() { return this.listeners.size }
+
+  /** Events since a version, or null if the replay log no longer covers it. */
+  since(version: number): ServerEvent[] | null {
+    if (version === this.version) return []
+    if (version > this.version) return null
+    const first = this.log[0]
+    const firstV = first && 'version' in first ? first.version : Infinity
+    if (version < firstV - 1) return null
+    return this.log.filter((e) => 'version' in e && e.version > version)
+  }
+
+  snapshot() {
+    return { version: this.version, sessions: [...this.rows.values()], meta: this.fullMeta() }
+  }
+
+  fullMeta(): Meta {
+    const today = localDay(new Date().toISOString())!
+    let tokensToday = 0
+    let oldest: number | null = null
+    for (const s of this.sessions.values()) {
+      tokensToday += s.acc?.daily[today] ?? 0
+      for (const sub of s.subs.values()) tokensToday += sub.acc.daily?.[today] ?? 0
+      if (s.path && s.mtimeMs && (oldest === null || s.mtimeMs < oldest)) oldest = s.mtimeMs
+    }
+    return { ...this.meta, version: this.version, config: this.config, tokensToday, oldestTranscriptAt: oldest ? iso(oldest) : null }
+  }
+
+  emitMeta() {
+    this.emit({ type: 'meta', version: ++this.version, meta: this.fullMeta() })
+  }
+
+  private emit(e: ServerEvent) {
+    if (e.type !== 'notify') {
+      this.log.push(e)
+      if (this.log.length > REPLAY) this.log.splice(0, this.log.length - REPLAY)
+    }
+    for (const l of this.listeners) l(e)
+  }
+
+  private notify(kind: 'needs_you' | 'context', sessionId: string, body: string) {
+    const row = this.rows.get(sessionId)
+    const title = kind === 'needs_you' ? `Needs you: ${row?.userLabel ?? row?.label ?? sessionId.slice(0, 8)}` : `Context: ${row?.userLabel ?? row?.label ?? sessionId.slice(0, 8)}`
+    this.emit({ type: 'notify', kind, sessionId, title, body })
+  }
+
+  // ---- row building
+
+  private pending = new Set<string>()
+  private flushTimer: NodeJS.Timeout | null = null
+
+  /** Mark a session dirty; rows are rebuilt and emitted in small batches. */
+  touch(sessionId: string) {
+    this.pending.add(sessionId)
+    if (!this.flushTimer) this.flushTimer = setTimeout(() => this.flush(), 50)
+  }
+
+  /** Recompute everything (time-dependent status, config changes). */
+  touchAll() {
+    for (const id of this.sessions.keys()) this.pending.add(id)
+    this.flush()
+  }
+
+  flush() {
+    if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null }
+    const changed: SessionRow[] = []
+    const removed: string[] = []
+    for (const id of this.pending) {
+      const s = this.sessions.get(id)
+      if (!s) continue
+      if (!s.acc && !s.live) {
+        // Subagent files with no main transcript (yet): nothing to show.
+        if (this.rows.delete(id)) { this.rowJson.delete(id); removed.push(id) }
+        continue
+      }
+      const row = this.buildRow(s)
+      const json = JSON.stringify(row)
+      if (this.rowJson.get(id) === json) continue
+      const prev = this.rows.get(id)
+      this.rows.set(id, row)
+      this.rowJson.set(id, json)
+      changed.push(row)
+      this.checkContextAlert(prev, row)
+    }
+    this.pending.clear()
+    if (removed.length) this.emit({ type: 'remove', version: ++this.version, sessionIds: removed })
+    if (changed.length) this.emit({ type: 'upsert', version: ++this.version, rows: changed })
+  }
+
+  private checkContextAlert(prev: SessionRow | undefined, row: SessionRow) {
+    if (!this.ready || !this.config.notifyContext || row.context.pct === null) return
+    const fired = this.notified.get(row.sessionId) ?? new Set()
+    for (const t of [this.config.contextWarnPct, this.config.contextDangerPct]) {
+      const key = `ctx:${t}`
+      const was = prev?.context.pct ?? 0
+      if (row.context.pct >= t && was < t && !fired.has(key)) {
+        fired.add(key)
+        this.notified.set(row.sessionId, fired)
+        this.notify('context', row.sessionId, `Context at ${Math.round(row.context.pct)}% (${row.context.limitSource === 'assumed' ? 'assumed limit' : 'calibrated'})`)
+      }
+      if (row.context.pct < t) fired.delete(key) // re-arm after compaction
+    }
+  }
+
+  private calibration: Map<string, number> | null = null
+  private calibrationAt = 0
+
+  /** Per-model context limit learned from automatic (non-idle) compactions. */
+  private limits(): Map<string, number> {
+    if (this.calibration && Date.now() - this.calibrationAt < 30_000) return this.calibration
+    const samples = new Map<string, number[]>()
+    for (const s of this.sessions.values()) {
+      const acc = s.acc
+      if (!acc?.lastModel) continue
+      for (const c of acc.compactions) {
+        if (c.trigger !== 'auto' || c.idle || !c.preTokens) continue
+        const m = baseModel(acc.lastModel)
+        samples.set(m, [...(samples.get(m) ?? []), c.preTokens])
+      }
+    }
+    const out = new Map<string, number>()
+    for (const [m, xs] of samples) {
+      xs.sort((a, b) => a - b)
+      out.set(m, xs[Math.floor(xs.length / 2)])
+    }
+    this.calibration = out
+    this.calibrationAt = Date.now()
+    return out
+  }
+
+  private context(acc: SessionAcc | null): Context {
+    const compactions = acc?.compactions ?? []
+    const tokens = acc?.lastContext ?? null
+    const model = acc?.lastContextModel ? baseModel(acc.lastContextModel) : null
+    const cal = model ? this.limits().get(model) : undefined
+    const limit = cal ?? (tokens !== null ? this.config.assumedContextLimit : null)
+    return {
+      tokens,
+      limit,
+      limitSource: cal ? 'calibrated' : limit ? 'assumed' : null,
+      pct: tokens !== null && limit ? Math.min(100, (tokens / limit) * 100) : null,
+      compactions: compactions.length,
+      lastCompactedAt: compactions.at(-1)?.at ?? null,
+    }
+  }
+
+  private subagentList(s: SessionState): Subagent[] {
+    const liveSession = !!s.live
+    const now = Date.now()
+    const out: Subagent[] = []
+    const byToolUse = new Set<string>()
+    for (const [agentId, sub] of s.subs) {
+      const m = sub.meta
+      if (m?.toolUseId) byToolUse.add(m.toolUseId)
+      let status: SubagentStatus
+      if (m?.stoppedByUser) status = 'stopped'
+      else if (m?.finished === true) status = 'done'
+      else if (liveSession && now - sub.mtimeMs < RUNNING_MS) status = 'running'
+      else if (liveSession && now - sub.mtimeMs < PROBABLY_RUNNING_MS) status = 'probably_running'
+      else status = 'unknown'
+      const tokens = Object.values(sub.acc.tokensByModel).reduce(addTokens, emptyTokens())
+      out.push({
+        agentId, agentType: m?.agentType ?? null, description: m?.description ?? null,
+        model: sub.acc.model ?? m?.model ?? null, status,
+        startedAt: sub.acc.firstAt, lastActivityAt: maxIso(sub.acc.lastAt, iso(sub.mtimeMs)),
+        lastTool: sub.acc.lastTool, tokens,
+      })
+    }
+    // Agent tool calls with no result and no transcript yet: just launched.
+    if (liveSession && s.acc) {
+      for (const p of s.acc.pendingAgentCalls) {
+        if (byToolUse.has(p.toolUseId)) continue
+        if (p.at && now - Date.parse(p.at) > PROBABLY_RUNNING_MS) continue
+        out.push({
+          agentId: p.toolUseId, agentType: p.subagentType, description: p.description, model: null,
+          status: 'probably_running', startedAt: p.at, lastActivityAt: p.at, lastTool: null, tokens: emptyTokens(),
+        })
+      }
+    }
+    return out.sort((a, b) => (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? ''))
+  }
+
+  private repoName(cwd: string | null): string | null {
+    if (!cwd) return null
+    const hit = this.gitCache.get(cwd)
+    if (hit && Date.now() - hit.at < 5 * 60_000) return hit.repo
+    let repo: string | null = null
+    let dir = cwd
+    for (let i = 0; i < 40; i++) {
+      const g = path.join(dir, '.git')
+      try {
+        const st = fs.statSync(g)
+        if (st.isDirectory()) { repo = path.basename(dir); break }
+        if (st.isFile()) {
+          // Worktree: "gitdir: /path/to/repo/.git/worktrees/<name>"
+          const m = /gitdir:\s*(.+)/.exec(fs.readFileSync(g, 'utf8'))
+          const main = m?.[1].trim().split(`${path.sep}.git${path.sep}`)[0]
+          repo = main ? path.basename(main) : path.basename(dir)
+          break
+        }
+      } catch {}
+      const up = path.dirname(dir)
+      if (up === dir) break
+      dir = up
+    }
+    this.gitCache.set(cwd, { repo, at: Date.now() })
+    return repo
+  }
+
+  private exists(p: string | null): boolean | null {
+    if (!p) return null
+    const hit = this.existsCache.get(p)
+    if (hit && Date.now() - hit.at < 60_000) return hit.v
+    const v = fs.existsSync(p)
+    this.existsCache.set(p, { v, at: Date.now() })
+    return v
+  }
+
+  private buildRow(s: SessionState): SessionRow {
+    const acc = s.acc
+    const live = s.live
+    const um = this.getUserMeta(s.sessionId)
+    const cwd = live?.cwd ?? acc?.cwd ?? null
+
+    let label: string
+    let labelSource: SessionRow['labelSource']
+    if (acc?.customTitle) { label = acc.customTitle; labelSource = 'custom' }
+    else if (acc?.agentName) { label = acc.agentName; labelSource = 'agent' }
+    else if (acc?.aiTitle) { label = acc.aiTitle; labelSource = 'ai' }
+    else if (acc?.firstPrompt) { label = acc.firstPrompt; labelSource = 'prompt' }
+    else if (live?.name) { label = live.name; labelSource = 'live' }
+    else { label = s.sessionId.slice(0, 8); labelSource = 'id' }
+
+    const subs = this.subagentList(s)
+    const counts: SubagentCounts = { running: 0, done: 0, failed: 0 }
+    for (const x of subs) {
+      if (x.status === 'running' || x.status === 'probably_running') counts.running++
+      else if (x.status === 'done') counts.done++
+      else counts.failed++
+    }
+
+    const mainByModel = acc?.tokensByModel ?? {}
+    let tokens = Object.values(mainByModel).reduce(addTokens, emptyTokens())
+    const models = new Set(Object.keys(mainByModel))
+    for (const sub of s.subs.values()) {
+      for (const [m, t] of Object.entries(sub.acc.tokensByModel)) { tokens = addTokens(tokens, t); models.add(m) }
+    }
+
+    const cost = sessionCost(this.pricing, {
+      costState: acc?.costState ?? null,
+      requests: acc?.requests ?? 0,
+      mainByModel,
+      subagents: [...s.subs.values()].map((x) => ({ firstAt: x.acc.firstAt, byModel: x.acc.tokensByModel })),
+    })
+
+    const lastActivityAt = maxIso(acc?.lastAt, s.mtimeMs ? iso(s.mtimeMs) : null,
+      // A busy session is active now even between transcript writes (minute resolution keeps patches quiet).
+      live?.status === 'busy' ? new Date().toISOString().slice(0, 16) + ':00.000Z' : null)
+    const status = this.derive(s, lastActivityAt, um)
+
+    const hookFresh = s.hooks.length > 0 && Date.now() - Date.parse(s.hooks.at(-1)!.at) < HOOK_FRESH_MS
+    return {
+      sessionId: s.sessionId,
+      configRoot: s.root ?? '',
+      projectDir: s.projectDir ?? '',
+      transcriptPath: s.path ?? '',
+      cwd,
+      cwdExists: this.exists(cwd),
+      repoName: this.repoName(cwd),
+      gitBranch: acc?.gitBranch ?? null,
+      pr: acc?.pr ?? null,
+      label,
+      labelSource,
+      firstPrompt: acc?.firstPrompt ?? null,
+      summary: acc?.summary ?? null,
+      status,
+      liveStatus: live?.status ?? null,
+      waitingFor: live?.status === 'waiting' ? live.waitingFor : null,
+      bgState: live?.bgState ?? null,
+      bgId: live?.bgId ?? null,
+      kind: live?.kind ?? (acc?.isBackground ? 'background' : acc ? 'interactive' : null),
+      pid: live?.pid ?? null,
+      liveName: live?.name ?? null,
+      statusSource: hookFresh ? 'hooks' : live ? 'polling' : 'transcript',
+      startedAt: live?.startedAt ?? acc?.firstAt ?? null,
+      lastActivityAt,
+      messageCount: (acc?.humanPrompts ?? 0) + (acc?.assistantMessages ?? 0),
+      toolCallCount: acc?.toolCalls ?? 0,
+      transcriptBytes: s.size,
+      model: acc?.lastModel ?? null,
+      models: [...models].filter((m) => m !== acc?.lastModel).sort(),
+      tokens,
+      cost,
+      context: this.context(acc),
+      subagents: counts,
+      isCoordinator: subs.length >= 5 || counts.running >= 2 || live?.kind === 'background',
+      permissionMode: acc?.permissionMode ?? null,
+      version: acc?.version ?? null,
+      continuedIn: acc?.continuedIn ?? null,
+      pinned: um.pinned === 1,
+      archived: um.archived === 1,
+      userLabel: um.label,
+      notes: um.notes,
+    }
+  }
+
+  private derive(s: SessionState, lastActivityAt: string | null, um: UserMeta): DerivedStatus {
+    const live = s.live
+    // A live entry whose process is gone is not trustworthy as live.
+    if (live?.status === 'waiting') return 'needs_you'
+    if (live?.status === 'busy') return 'working'
+    if (live?.status === 'idle') return 'idle'
+    if (live?.bgState === 'working' || live?.bgState === 'blocked') return live.bgState === 'blocked' ? 'needs_you' : 'working'
+    if (live?.bgState === 'failed') return 'failed'
+    if (live?.bgState === 'stopped') return 'stopped'
+    const days = this.config.staleDays
+    if (days === null || um.pinned) return 'recent'
+    const age = lastActivityAt ? Date.now() - Date.parse(lastActivityAt) : Infinity
+    return age <= days * 86_400_000 ? 'recent' : 'stale'
+  }
+
+  // ---- detail
+
+  detail(sessionId: string, tty: string | null): SessionDetail | null {
+    const s = this.sessions.get(sessionId)
+    const row = this.rows.get(sessionId)
+    if (!s || !row) return null
+    const acc = s.acc
+    const byModel: SessionDetail['tokensByModel'] = {}
+    const add = (m: string, t: TokenTotals) => { byModel[m] = { ...addTokens(byModel[m] ?? { ...emptyTokens(), usd: null } as any, t), usd: null } }
+    for (const [m, t] of Object.entries(acc?.tokensByModel ?? {})) add(m, t)
+    for (const sub of s.subs.values()) for (const [m, t] of Object.entries(sub.acc.tokensByModel)) add(m, t)
+    for (const [m, t] of Object.entries(byModel)) t.usd = this.pricing.price(m, t)
+
+    return {
+      row,
+      tokensByModel: byModel,
+      compactions: (acc?.compactions ?? []) as Compaction[],
+      contextSeries: acc?.contextSeries ?? [],
+      subagents: this.subagentList(s),
+      filesTouched: [...(acc?.filesTouched ?? [])].reverse(),
+      lastTool: acc?.lastTool ?? null,
+      recent: s.path ? readTail(s.path, 40) : [],
+      resumeCommand: resumeCommand(row),
+      tty,
+      hookEvents: [...s.hooks].reverse(),
+    }
+  }
+
+  liveOf(sessionId: string): LiveEntry | null { return this.sessions.get(sessionId)?.live ?? null }
+  row(sessionId: string): SessionRow | undefined { return this.rows.get(sessionId) }
+}
+
+export function shellQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`
+}
+
+export function resumeCommand(row: Pick<SessionRow, 'cwd' | 'sessionId'>): string {
+  const cd = row.cwd ? `cd ${shellQuote(row.cwd)} && ` : ''
+  return `${cd}claude --resume ${row.sessionId}`
+}
+
+/** Read the last ~512KB of a transcript and render recent messages. */
+function readTail(file: string, limit: number): PeekMessage[] {
+  let fd: number | null = null
+  try {
+    fd = fs.openSync(file, 'r')
+    const size = fs.fstatSync(fd).size
+    const len = Math.min(size, 512 * 1024)
+    const buf = Buffer.alloc(len)
+    fs.readSync(fd, buf, 0, len, size - len)
+    let text = buf.toString('utf8')
+    if (len < size) text = text.slice(text.indexOf('\n') + 1) // drop the partial first line
+    return peekEntries(text.split('\n'), limit)
+  } catch {
+    return []
+  } finally {
+    if (fd !== null) fs.closeSync(fd)
+  }
+}
+
+export { totalTokens }
