@@ -392,8 +392,18 @@ export function BulkBar() {
     <div class="bulk-bar" role="region" aria-label="Selected sessions">
       <strong class="num">{sel.size} selected</strong>
       {hidden > 0 && <span class="hidden-note">{hidden} hidden by filters</span>}
-      <button onClick={() => bulkMeta(ids, { archived: true })}>Archive</button>
-      <button onClick={() => bulkMeta(ids, { archived: false })}>Unarchive</button>
+      <button
+        onClick={() => {
+          bulkMeta(ids, { archived: true })
+          setChecked([]) // the rows leave the view: don't leave a bar for nothing
+        }}
+      >Archive</button>
+      <button
+        onClick={() => {
+          bulkMeta(ids, { archived: false })
+          setChecked([]) // the rows leave the view: don't leave a bar for nothing
+        }}
+      >Unarchive</button>
       <span class="divider" />
       <button onClick={() => bulkMeta(ids, { pinned: true })}>Pin</button>
       <button onClick={() => bulkMeta(ids, { pinned: false })}>Unpin</button>
