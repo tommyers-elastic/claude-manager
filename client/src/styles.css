@@ -255,8 +255,9 @@ kbd {
 }
 .brand {
   display: flex;
-  align-items: center;
-  gap: 9px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   padding: 2px 6px;
   margin: 0;
   font-size: var(--fs-14);
@@ -388,7 +389,7 @@ kbd {
 
 .side-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 4px;
 }
@@ -418,21 +419,21 @@ kbd {
   white-space: normal;
   color: var(--fg);
 }
-.app.collapsed .nav-item,
-.app.collapsed .brand {
+.app.collapsed .nav-item {
   justify-content: center;
 }
 .app.collapsed .brand {
   width: var(--sidebar-w);
   margin: 0 -10px;
   padding: 0;
+  align-items: center;
 }
 @media (max-width: 1199px) {
   .brand {
     width: var(--sidebar-w);
     margin: 0 -10px;
     padding: 0;
-    justify-content: center;
+    align-items: center;
   }
 }
 @media (max-width: 1599px) {
@@ -440,7 +441,7 @@ kbd {
     width: var(--sidebar-w);
     margin: 0 -10px;
     padding: 0;
-    justify-content: center;
+    align-items: center;
   }
 }
 
