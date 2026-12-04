@@ -104,9 +104,22 @@ async function tmuxFocus(tty: string): Promise<{ pane: string; clientTty: string
   return { pane, clientTty: client && client.startsWith('/dev/') ? client : null }
 }
 
+/**
+ * Environment for processes that end up opening a terminal. If this app was
+ * itself started from inside a Claude Code session, its environment carries
+ * that session's markers (CLAUDE_CODE_CHILD_SESSION makes a new `claude` turn
+ * transcript saving off; the messaging token and socket are that session's
+ * own). Drop them so a window we open starts clean. User settings such as
+ * CLAUDE_CONFIG_DIR stay.
+ */
+const SESSION_ENV = /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_(CHILD_.*|SESSION.*|MESSAGING_.*|ENTRYPOINT|EXECPATH))$/
+export function cleanEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !SESSION_ENV.test(k)))
+}
+
 function osascript(script: string, args: string[]): Promise<{ ok: boolean; out: string }> {
   return new Promise((resolve) => {
-    execFile('osascript', ['-e', script, ...args], { timeout: 15_000 }, (err, stdout, stderr) => {
+    execFile('osascript', ['-e', script, ...args], { timeout: 15_000, env: cleanEnv() }, (err, stdout, stderr) => {
       resolve({ ok: !err, out: (String(stdout).trim() || String(stderr).trim() || String(err?.message ?? '')).slice(0, 400) })
     })
   })

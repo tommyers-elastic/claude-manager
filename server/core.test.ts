@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { defaultTerminal } from './config.ts'
+import { cleanEnv } from './launcher.ts'
 import { applyEntry, emptyTokens, isHumanPrompt, newSessionAcc, splitLines } from './parse.ts'
 import { fit, Pricing, sessionCost } from './pricing.ts'
 import { parseQuery } from './search.ts'
@@ -247,4 +248,12 @@ test('First-run terminal is iTerm2 when installed, otherwise Terminal.app', () =
   assert.equal(defaultTerminal(() => true), 'iterm')
   assert.equal(defaultTerminal(() => false), 'terminal')
   assert.equal(defaultTerminal((p) => p.endsWith('/Applications/iTerm.app') && p.startsWith(os.homedir())), 'iterm')
+})
+
+test('Terminals we open do not inherit the starting Claude Code session\'s markers', () => {
+  const env = cleanEnv({
+    CLAUDE_CODE_CHILD_SESSION: '1', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'x', CLAUDE_CODE_MESSAGING_TOKEN: 't',
+    CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_PID: '9', CLAUDE_CONFIG_DIR: '/c', CLAUDE_CODE_USE_BEDROCK: '1', PATH: '/bin', HOME: '/h',
+  })
+  assert.deepEqual(Object.keys(env).sort(), ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CONFIG_DIR', 'HOME', 'PATH'])
 })
