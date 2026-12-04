@@ -10,6 +10,7 @@ export const rows = signal<Map<string, SessionRow>>(new Map())
 export const meta = signal<Meta | null>(null)
 export const connection = signal<'connecting' | 'live' | 'offline' | 'unauthorised'>('connecting')
 let version = 0
+let boot = ''
 
 export const home = computed(() => guessHome([...rows.value.values()]))
 
@@ -18,6 +19,7 @@ function applySnapshot(s: Snapshot) {
     rows.value = new Map(s.sessions.map((r) => [r.sessionId, r]))
     meta.value = s.meta
     version = s.version
+    boot = s.boot
   })
 }
 
@@ -38,10 +40,12 @@ function applyEvent(ev: ServerEvent) {
       applySnapshot(ev.snapshot)
       break
     case 'upsert':
+      if (ev.version <= version) break // already applied (replay overlap)
       upsertRows(ev.rows)
       version = Math.max(version, ev.version)
       break
     case 'remove': {
+      if (ev.version <= version) break
       const next = new Map(rows.value)
       for (const id of ev.sessionIds) next.delete(id)
       rows.value = next
@@ -49,11 +53,12 @@ function applyEvent(ev: ServerEvent) {
       break
     }
     case 'meta':
+      if (ev.version <= version) break
       meta.value = ev.meta
       version = Math.max(version, ev.version)
       break
     case 'notify':
-      notify(ev.title, ev.body, ev.sessionId)
+      notify(ev.title, ev.body, ev.sessionId, ev.kind)
       break
   }
 }
@@ -64,7 +69,7 @@ let retry = 0
 export function connect() {
   es?.close()
   connection.value = connection.value === 'live' ? 'connecting' : connection.value
-  es = new EventSource(`/api/events?since=${version}`, { withCredentials: true })
+  es = new EventSource(`/api/events?since=${version}&boot=${encodeURIComponent(boot)}`, { withCredentials: true })
   es.onopen = () => {
     retry = 0
     connection.value = 'live'
@@ -141,10 +146,11 @@ function beep() {
   }
 }
 
-function notify(title: string, body: string, sessionId: string) {
-  if (meta.value?.config.notifySound) beep()
+function notify(title: string, body: string, sessionId: string, kind: string) {
+  // With several tabs open, only the visible one beeps (the OS notification is deduped by tag).
+  if (meta.value?.config.notifySound && document.visibilityState === 'visible') beep()
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
-  const n = new Notification(title, { body, tag: sessionId })
+  const n = new Notification(title, { body, tag: `${kind}:${sessionId}` })
   n.onclick = () => {
     window.focus()
     selectedId.value = sessionId
@@ -339,6 +345,25 @@ export const liveSections = computed<Section[]>(() => {
 // Order freezing: while the pointer is over the table, keep row positions and
 // count pending changes. User-driven changes (filters, sort, toggles) apply at once.
 export const pointerOverTable = signal(false)
+
+// The order must never stay frozen because the pointer happens to be parked
+// over the table: release it when the window loses focus or is hidden, on
+// keyboard navigation, and after 10 s without pointer movement.
+let idleTimer: number | undefined
+export function pointerActive() {
+  pointerOverTable.value = true
+  clearTimeout(idleTimer)
+  idleTimer = window.setTimeout(() => (pointerOverTable.value = false), 10_000)
+}
+export function releaseFreeze() {
+  clearTimeout(idleTimer)
+  pointerOverTable.value = false
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('blur', releaseFreeze)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') releaseFreeze() })
+  window.addEventListener('keydown', releaseFreeze)
+}
 export const shownSections = signal<Section[]>([])
 const userInputsKey = computed(() =>
   JSON.stringify([

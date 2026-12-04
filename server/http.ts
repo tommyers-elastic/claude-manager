@@ -20,6 +20,7 @@ const CLIENT_DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const COOKIE = 'cm_session'
 
 export interface Handlers {
+  boot: string
   snapshot(): unknown
   since(version: number): unknown[] | null
   subscribe(fn: (e: unknown) => void): () => void
@@ -230,7 +231,9 @@ export function createServer(opts: ServerOptions, h: Handlers): http.Server {
     const write = (e: unknown) => res.write(`data: ${JSON.stringify(e)}\n\n`)
     const sinceParam = url.searchParams.get('since') ?? req.headers['last-event-id']
     const since = sinceParam != null && /^\d+$/.test(String(sinceParam)) ? Number(sinceParam) : null
-    const replay = since !== null ? h.since(since) : null
+    // Versions from a previous server process mean nothing here: send a snapshot.
+    const sameBoot = url.searchParams.get('boot') === h.boot
+    const replay = since !== null && sameBoot ? h.since(since) : null
     if (replay) for (const e of replay) write(e)
     else write({ type: 'snapshot', snapshot: h.snapshot() })
     const unsub = h.subscribe(write)

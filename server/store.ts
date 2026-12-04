@@ -45,6 +45,7 @@ export class Store {
   private log: ServerEvent[] = []
   private listeners = new Set<(e: ServerEvent) => void>()
   version = 0
+  readonly boot = `${Date.now().toString(36)}-${process.pid}`
   ready = false
   private notified = new Map<string, Set<string>>() // sessionId -> fired alert keys
   private gitCache = new Map<string, { repo: string | null; at: number }>()
@@ -162,7 +163,7 @@ export class Store {
   }
 
   snapshot() {
-    return { version: this.version, sessions: [...this.rows.values()], meta: this.fullMeta() }
+    return { boot: this.boot, version: this.version, sessions: [...this.rows.values()], meta: this.fullMeta() }
   }
 
   fullMeta(): Meta {

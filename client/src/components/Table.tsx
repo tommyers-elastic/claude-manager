@@ -1,7 +1,7 @@
 import type { JSX } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
 import type { SessionRow } from '../../../shared/types.ts'
-import { copyWithToast, setMeta } from '../actions.ts'
+import { copyWithToast, safeHttpUrl, setMeta } from '../actions.ts'
 import {
   STATUS_LABEL,
   bytes,
@@ -26,7 +26,9 @@ import {
   meta,
   now,
   pendingUpdates,
+  pointerActive,
   pointerOverTable,
+  releaseFreeze,
   rows,
   selectedId,
   showStale,
@@ -191,11 +193,13 @@ const COLUMNS: Column[] = [
     cell: (r) => (
       <span class="branch" title={r.gitBranch ?? ''}>
         <span class="branch-name">{r.gitBranch ?? '—'}</span>
-        {r.pr && (
-          <a class="pr" href={r.pr.url} target="_blank" rel="noreferrer noopener" onClick={(e) => e.stopPropagation()}>
+        {r.pr && (safeHttpUrl(r.pr.url) ? (
+          <a class="pr" href={safeHttpUrl(r.pr.url)!} target="_blank" rel="noreferrer noopener" onClick={(e) => e.stopPropagation()}>
             #{r.pr.number}
           </a>
-        )}
+        ) : (
+          <span class="pr">#{r.pr.number}</span>
+        ))}
       </span>
     ),
   },
@@ -321,8 +325,9 @@ export function SessionTable() {
     <div
       class="table-wrap"
       ref={tbodyRef}
-      onMouseEnter={() => (pointerOverTable.value = true)}
-      onMouseLeave={() => (pointerOverTable.value = false)}
+      onMouseEnter={pointerActive}
+      onMouseMove={pointerActive}
+      onMouseLeave={releaseFreeze}
     >
       {pendingUpdates.value > 0 && pointerOverTable.value && (
         <button class="updates-pill" onClick={applyPendingOrder}>

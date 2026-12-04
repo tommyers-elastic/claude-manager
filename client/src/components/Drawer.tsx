@@ -8,6 +8,7 @@ import {
   primaryLaunch,
   runLaunch,
   setMeta,
+  safeHttpUrl,
 } from '../actions.ts'
 import { api } from '../api.ts'
 import { bytes, compact, exactTime, relTime, shortModel, totalTokens } from '../format.ts'
@@ -29,7 +30,9 @@ function useDetail(id: string | null) {
           setError(null)
         }
       })
-      .catch((e: Error) => setError(e.message))
+      .catch((e: Error) => {
+        if (drawerId.peek() === sid) setError(e.message)
+      })
 
   useEffect(() => {
     setDetail(null)
@@ -49,7 +52,8 @@ function useDetail(id: string | null) {
     }, wait)
   }, [change.n])
 
-  return { detail, error }
+  // Never show (or act on) the previous session's details while the new ones load.
+  return { detail: detail && detail.row.sessionId === id ? detail : null, error }
 }
 
 function Copyable({ text, label }: { text: string; label: string }) {
@@ -275,9 +279,13 @@ export function Drawer() {
             {r.pr && (
               <>
                 {' · '}
-                <a href={r.pr.url} target="_blank" rel="noreferrer noopener">
-                  {r.pr.repository}#{r.pr.number}
-                </a>
+                {safeHttpUrl(r.pr.url) ? (
+                  <a href={safeHttpUrl(r.pr.url)!} target="_blank" rel="noreferrer noopener">
+                    {r.pr.repository}#{r.pr.number}
+                  </a>
+                ) : (
+                  `${r.pr.repository}#${r.pr.number}`
+                )}
               </>
             )}
           </dd>

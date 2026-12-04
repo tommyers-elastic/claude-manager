@@ -53,7 +53,7 @@ export interface PendingAgentCall {
 }
 
 export interface SessionAcc {
-  v: 6
+  v: 7
   sessionId: string
   cwd: string | null
   gitBranch: string | null
@@ -95,7 +95,7 @@ export interface SessionAcc {
 
 export function newSessionAcc(sessionId: string): SessionAcc {
   return {
-    v: 6, sessionId, cwd: null, gitBranch: null, version: null, entrypoint: null, isBackground: false,
+    v: 7, sessionId, cwd: null, gitBranch: null, version: null, entrypoint: null, isBackground: false,
     customTitle: null, agentName: null, aiTitle: null, firstPrompt: null, lastPrompt: null, summary: null,
     firstAt: null, lastAt: null, humanPrompts: 0, assistantMessages: 0, toolCalls: 0,
     tokensByModel: {}, lastModel: null, lastContext: null, lastContextModel: null, contextSeries: [],
@@ -349,7 +349,8 @@ export function applyEntry(acc: SessionAcc, e: Record<string, any>, sink?: Parse
       if (str(e.permissionMode)) acc.permissionMode = e.permissionMode
       return
     case 'pr-link':
-      if (typeof e.prNumber === 'number' && str(e.prUrl)) {
+      // Only https links: this ends up as an href in the UI.
+      if (typeof e.prNumber === 'number' && str(e.prUrl) && /^https:\/\/[^\s"'<>]+$/.test(e.prUrl)) {
         acc.pr = { number: e.prNumber, url: e.prUrl, repository: str(e.prRepository) ?? '' }
       }
       return

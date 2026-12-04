@@ -190,3 +190,11 @@ test('paths with control characters are refused for terminal commands', async ()
   assert.ok(!SAFE_PATH.test('/tmp/a\tb'))
   assert.ok(!SAFE_PATH.test('relative/path'))
 })
+
+test('PR links that are not https are dropped (they become hrefs in the UI)', () => {
+  const acc = newSessionAcc('s')
+  applyEntry(acc, { type: 'pr-link', prNumber: 1, prUrl: 'javascript:alert(1)', prRepository: 'x/y' })
+  assert.equal(acc.pr, null)
+  applyEntry(acc, { type: 'pr-link', prNumber: 2, prUrl: 'https://github.com/x/y/pull/2', prRepository: 'x/y' })
+  assert.equal(acc.pr?.number, 2)
+})

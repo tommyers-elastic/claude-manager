@@ -90,6 +90,7 @@ async function checkDaemon() {
 // ---- HTTP
 
 const server = createServer({ host: HOST, port: PORT, token, hookToken, dev }, {
+  boot: store.boot,
   snapshot: () => store.snapshot(),
   since: (v) => store.since(v),
   subscribe: (fn) => store.subscribe(fn),

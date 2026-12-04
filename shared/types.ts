@@ -199,12 +199,14 @@ export interface Meta {
 }
 
 export interface Snapshot {
+  /** Changes on every server start; versions are only comparable within one boot. */
+  boot: string
   version: number
   sessions: SessionRow[]
   meta: Meta
 }
 
-/** SSE messages. `version` is monotonic; reconnect with ?since=<version>. */
+/** SSE messages. `version` is monotonic per boot; reconnect with ?since=<version>&boot=<boot>. */
 export type ServerEvent =
   | { type: 'snapshot'; snapshot: Snapshot }
   | { type: 'upsert'; version: number; rows: SessionRow[] }

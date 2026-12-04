@@ -6,7 +6,8 @@ import { meta, showToast, upsertRows } from './store.ts'
 /** A pending launch that needs the user's confirmation (live sessions). */
 export const launchConfirm = signal<{ row: SessionRow; tty: string | null } | null>(null)
 
-export const isLiveInteractive = (r: SessionRow) => r.liveStatus != null && r.kind !== 'background'
+/** Any session with a live process: never offered a plain resume, whatever its kind. */
+export const isLiveInteractive = (r: SessionRow) => r.liveStatus != null
 export const isBackground = (r: SessionRow) => r.kind === 'background' || r.bgState != null
 
 export function resumeCommand(r: SessionRow): string {
@@ -29,12 +30,12 @@ export async function runLaunch(r: SessionRow, action: LaunchAction) {
  * that would make two processes write one transcript.
  */
 export function primaryLaunch(r: SessionRow, tty: string | null = null) {
-  if (isLiveInteractive(r)) {
-    launchConfirm.value = { row: r, tty }
+  if (isBackground(r) && r.bgId && (r.liveStatus != null || r.bgState != null)) {
+    void runLaunch(r, 'attach')
     return
   }
-  if (isBackground(r) && r.bgId) {
-    void runLaunch(r, 'attach')
+  if (isLiveInteractive(r)) {
+    launchConfirm.value = { row: r, tty }
     return
   }
   if (meta.value?.config.terminal === 'copy') {
@@ -45,8 +46,8 @@ export function primaryLaunch(r: SessionRow, tty: string | null = null) {
 }
 
 export function primaryLabel(r: SessionRow): string {
+  if (isBackground(r) && r.bgId && (r.liveStatus != null || r.bgState != null)) return 'Attach'
   if (isLiveInteractive(r)) return 'Open…'
-  if (isBackground(r) && r.bgId) return 'Attach'
   return 'Resume'
 }
 
@@ -63,4 +64,15 @@ export async function setMeta(
 
 export async function copyWithToast(text: string, what: string) {
   showToast((await copyText(text)) ? `${what} copied` : `Couldn't copy ${what.toLowerCase()}`)
+}
+
+/** Only http(s) links from data become hrefs; anything else renders as text. */
+export function safeHttpUrl(u: string | null | undefined): string | null {
+  if (!u) return null
+  try {
+    const url = new URL(u)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null
+  } catch {
+    return null
+  }
 }

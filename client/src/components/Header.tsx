@@ -37,7 +37,9 @@ export async function updateConfig(patch: Partial<AppConfig>) {
   }
 }
 
+let searchSeq = 0
 export async function runSearch(q: string) {
+  const seq = ++searchSeq
   const query = q.trim()
   if (!query) {
     searchResults.value = null
@@ -47,6 +49,8 @@ export async function runSearch(q: string) {
   searchError.value = null
   try {
     const res = await api.search(query)
+    // A newer search, or clearing the box, supersedes this response.
+    if (seq !== searchSeq || filterText.value.trim() !== query) return
     searchResults.value = res.hits
     searchError.value = res.error ?? null
   } catch (err) {
