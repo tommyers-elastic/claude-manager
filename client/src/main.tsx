@@ -4,7 +4,8 @@ import { useEffect } from 'preact/hooks'
 import { launchConfirm, primaryLaunch, setMeta } from './actions.ts'
 import { Drawer } from './components/Drawer.tsx'
 import { HooksModal, LaunchConfirmDialog, Toast, hooksModal } from './components/Dialogs.tsx'
-import { Header } from './components/Header.tsx'
+import { BulkBar, Toolbar } from './components/Header.tsx'
+import { Sidebar } from './components/Sidebar.tsx'
 import { SearchResults } from './components/SearchResults.tsx'
 import { SessionTable } from './components/Table.tsx'
 import { UsageView } from './components/Usage.tsx'
@@ -17,6 +18,7 @@ import {
   rows,
   selectedId,
   setChecked,
+  sidebarCollapsed,
   statusCounts,
   toggleChecked,
   view,
@@ -143,21 +145,25 @@ function App() {
       </main>
     )
   return (
-    <div class={`app${drawerId.value ? ' with-drawer' : ''}`}>
-      <Header />
-      <main class="main">
-        {view.value === 'usage' ? (
-          <UsageView />
-        ) : view.value === 'worktrees' ? (
-          <WorktreesView />
-        ) : (
-          <>
-            <SearchResults />
-            <SessionTable />
-          </>
-        )}
-      </main>
+    <div class={`app${drawerId.value ? ' with-drawer' : ''}${sidebarCollapsed.value ? ' collapsed' : ''}`}>
+      <Sidebar />
+      <div class="content">
+        {view.value === 'sessions' && <Toolbar />}
+        <main class="main">
+          {view.value === 'usage' ? (
+            <UsageView />
+          ) : view.value === 'worktrees' ? (
+            <WorktreesView />
+          ) : (
+            <>
+              <SearchResults />
+              <SessionTable />
+            </>
+          )}
+        </main>
+      </div>
       <Drawer />
+      <BulkBar />
       <LaunchConfirmDialog />
       <HooksModal />
       <Toast />

@@ -1,19 +1,13 @@
+import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { SessionDetail, SessionRow } from '../../../shared/types.ts'
-import {
-  copyWithToast,
-  isBackground,
-  isLiveInteractive,
-  primaryLabel,
-  primaryLaunch,
-  runLaunch,
-  setMeta,
-  safeHttpUrl,
-} from '../actions.ts'
+import type { PeekMessage, SessionDetail, SessionRow, WorktreeStatus } from '../../../shared/types.ts'
+import { copyWithToast, isBackground, isLiveInteractive, primaryLabel, primaryLaunch, runLaunch, setMeta } from '../actions.ts'
 import { api } from '../api.ts'
-import { bytes, compact, exactTime, relTime, shortModel, totalTokens } from '../format.ts'
-import { drawerId, meta, now, rowChanged, rows, showToast } from '../store.ts'
-import { ContextBar, CopyIcon, ModelBadge, StatusBadge, SubagentCell, displayLabel } from './Table.tsx'
+import { compact, exactTime, relTime, shortModel, shortPath, totalTokens } from '../format.ts'
+import { drawerId, drawerTab, home, now, rowChanged, rows, showToast, view, worktreeFilter } from '../store.ts'
+import { useDismiss } from './Header.tsx'
+import { IconClose, IconMore, IconPencil, IconPin } from './Icons.tsx'
+import { ContextBar, CopyIcon, ModelName, StatusBadge, TitleMeta, costShort, displayLabel } from './Table.tsx'
 
 function useDetail(id: string | null) {
   const [detail, setDetail] = useState<SessionDetail | null>(null)
@@ -59,7 +53,7 @@ function useDetail(id: string | null) {
 function Copyable({ text, label }: { text: string; label: string }) {
   return (
     <div class="kv-copy">
-      <code>{text}</code>
+      <code title={text}>{text}</code>
       <button class="icon-btn" aria-label={`Copy ${label}`} title={`Copy ${label}`} onClick={() => copyWithToast(text, label)}>
         <CopyIcon />
       </button>
@@ -69,9 +63,9 @@ function Copyable({ text, label }: { text: string; label: string }) {
 
 function Sparkline({ d }: { d: SessionDetail }) {
   const pts = d.contextSeries
-  if (pts.length < 2) return <p class="muted">Not enough requests for a chart.</p>
+  if (pts.length < 2) return <p class="faint small">Not enough requests for a chart.</p>
   const W = 320
-  const H = 56
+  const H = 60
   const t0 = Date.parse(pts[0][0])
   const t1 = Date.parse(pts[pts.length - 1][0])
   const span = Math.max(1, t1 - t0)
@@ -97,79 +91,88 @@ function Sparkline({ d }: { d: SessionDetail }) {
   )
 }
 
+function MoreMenu({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLDivElement>(null)
+  useDismiss(open, anchor, () => setOpen(false))
+  const act = (f: () => unknown) => () => {
+    setOpen(false)
+    void f()
+  }
+  const openPath = (target: 'dir' | 'transcript') =>
+    api
+      .open(r.sessionId, target)
+      .then((x) => showToast(x.message))
+      .catch((e: Error) => showToast(e.message))
+  return (
+    <div class="popover-anchor" ref={anchor}>
+      <button class="btn" aria-label="More actions" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <IconMore />
+      </button>
+      {open && (
+        <div class="menu" role="menu">
+          <button role="menuitem" onClick={act(() => copyWithToast(d?.resumeCommand ?? `claude --resume ${r.sessionId}`, 'Command'))}>
+            Copy resume command
+          </button>
+          <button role="menuitem" onClick={act(() => openPath('dir'))} disabled={r.cwdExists === false}>
+            Open directory in Finder
+          </button>
+          <button role="menuitem" onClick={act(() => openPath('transcript'))}>
+            Reveal transcript
+          </button>
+          <a role="menuitem" href={api.exportMarkdownUrl(r.sessionId)} download onClick={() => setOpen(false)}>
+            Export as Markdown
+          </a>
+          <hr />
+          <button role="menuitem" onClick={act(() => setMeta(r, { pinned: !r.pinned }))}>
+            {r.pinned ? 'Unpin' : 'Pin to top'}
+          </button>
+          <button role="menuitem" onClick={act(() => setMeta(r, { archived: !r.archived }))}>
+            {r.archived ? 'Unarchive' : 'Archive'}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Actions({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
   const live = isLiveInteractive(r)
-  const iterm = meta.value?.config.terminal === 'iterm'
   return (
-    <div class="actions">
+    <div class="drawer-actions">
       <button class="btn primary" onClick={() => primaryLaunch(r, d?.tty ?? null)}>
-        {primaryLabel(r)}
+        {live ? 'Focus…' : primaryLabel(r)}
       </button>
-      {live && iterm && (
-        <button class="btn" onClick={() => runLaunch(r, 'focus')}>
-          Focus
-        </button>
-      )}
       {(live || isBackground(r)) && (
         <button class="btn" onClick={() => runLaunch(r, 'fork')} title="claude --resume <id> --fork-session: the original is untouched">
           Fork
         </button>
       )}
-      <button
-        class="btn"
-        onClick={() => copyWithToast(d?.resumeCommand ?? `claude --resume ${r.sessionId}`, 'Command')}
-      >
-        Copy command
-      </button>
-      <span class="muted resume-size" title="Large transcripts cost more to resume">
-        {bytes(r.transcriptBytes)}
-      </span>
-      <span class="sep" aria-hidden="true" />
-      <button class="btn" onClick={() => api.open(r.sessionId, 'dir').then((x) => showToast(x.message)).catch((e: Error) => showToast(e.message))} disabled={r.cwdExists === false}>
-        Open dir
-      </button>
-      <button class="btn" onClick={() => api.open(r.sessionId, 'transcript').then((x) => showToast(x.message)).catch((e: Error) => showToast(e.message))}>
-        Reveal transcript
-      </button>
-      <a
-        class="btn"
-        href={api.exportMarkdownUrl(r.sessionId)}
-        download
-        title="Download the conversation as Markdown, with secrets redacted"
-      >
-        Export Markdown
-      </a>
-      <button class="btn" aria-pressed={r.pinned} onClick={() => setMeta(r, { pinned: !r.pinned })}>
-        {r.pinned ? 'Unpin' : 'Pin'}
-      </button>
-      <button
-        class="btn"
-        aria-pressed={r.archived}
-        onClick={() => setMeta(r, { archived: !r.archived })}
-        title="Archive hides it from the list. Claude's files are not touched."
-      >
-        {r.archived ? 'Unarchive' : 'Archive'}
-      </button>
+      <MoreMenu r={r} d={d} />
     </div>
   )
 }
 
-function EditableLabel({ r }: { r: SessionRow }) {
+function EditableTitle({ r }: { r: SessionRow }) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState('')
+  useEffect(() => setEditing(false), [r.sessionId])
   if (!editing)
     return (
       <h2 class="drawer-title">
-        <span>{displayLabel(r)}</span>
         <button
-          class="link-btn"
+          class="title-btn"
+          title="Rename (stored by this app only)"
           onClick={() => {
             setValue(r.userLabel ?? '')
             setEditing(true)
           }}
         >
-          Rename
+          {displayLabel(r)}
         </button>
+        <span class="pencil" aria-hidden="true">
+          <IconPencil />
+        </span>
       </h2>
     )
   const save = () => {
@@ -189,7 +192,7 @@ function EditableLabel({ r }: { r: SessionRow }) {
         class="input"
         value={value}
         placeholder={r.label}
-        aria-label="Your label for this session"
+        aria-label="Your name for this session"
         autoFocus
         onInput={(e) => setValue((e.target as HTMLInputElement).value)}
         onBlur={save}
@@ -204,70 +207,316 @@ function EditableLabel({ r }: { r: SessionRow }) {
   )
 }
 
-function Notes({ r }: { r: SessionRow }) {
-  const [value, setValue] = useState(r.notes ?? '')
-  useEffect(() => setValue(r.notes ?? ''), [r.sessionId])
+function Stat({ label, value, hint, title }: { label: string; value: ComponentChildren; hint?: string; title?: string }) {
   return (
-    <textarea
-      class="input notes"
-      rows={3}
-      placeholder="Notes (stored by this app only)"
-      aria-label="Notes"
-      value={value}
-      onInput={(e) => setValue((e.target as HTMLTextAreaElement).value)}
-      onBlur={() => {
-        if ((value || null) !== (r.notes ?? null)) void setMeta(r, { notes: value || null })
-      }}
-    />
+    <div class="stat" title={title}>
+      <div class="stat-label">{label}</div>
+      <div class="stat-value">{value}</div>
+      {hint && <div class="stat-hint">{hint}</div>}
+    </div>
   )
 }
 
-export function Drawer() {
-  const id = drawerId.value
-  const r = id ? rows.value.get(id) : undefined
-  const { detail: d, error } = useDetail(id)
-  if (!id) return null
-  if (!r)
-    return (
-      <aside class="drawer" aria-label="Session details">
-        <button class="icon-btn close" aria-label="Close" onClick={() => (drawerId.value = null)}>
-          ×
-        </button>
-        <p class="muted">This session is no longer listed (its transcript may have been deleted).</p>
-      </aside>
-    )
-
-  const byModel = d ? Object.entries(d.tokensByModel) : []
+function StatStrip({ r }: { r: SessionRow }) {
+  const c = r.context
+  const s = r.subagents
+  const costHint =
+    r.cost.source === 'reported' ? 'reported' : r.cost.source === 'partial' ? 'lower bound' : r.cost.usd == null ? '' : 'estimate'
   return (
-    <aside class="drawer" aria-label="Session details">
-      <header class="drawer-head">
-        <StatusBadge r={r} />
-        {r.waitingFor && <span class="waiting">{r.waitingFor}</span>}
-        <span class="spacer" />
-        <span class="muted small">
-          status from {r.statusSource}
-          {r.pid != null && ` · pid ${r.pid}`}
-          {d?.tty && ` · ${d.tty}`}
-        </span>
-        <button class="icon-btn close" aria-label="Close details" onClick={() => (drawerId.value = null)}>
-          ×
-        </button>
-      </header>
-      <EditableLabel r={r} />
-      {r.userLabel && <p class="muted small">Claude's title: {r.label}</p>}
+    <div class="stat-strip">
+      <Stat
+        label="Cost"
+        value={costShort(r.cost)}
+        hint={costHint}
+        title={r.cost.source === 'reported' ? "Claude Code's own figure for this session" : 'Priced from transcript tokens with learned rates'}
+      />
+      <Stat label="Tokens" value={compact(totalTokens(r.tokens))} hint={`${compact(r.tokens.output)} output`} />
+      <Stat
+        label="Context"
+        value={c.pct != null ? `${Math.round(c.pct)}%` : c.tokens != null ? compact(c.tokens) : '—'}
+        hint={
+          c.tokens == null
+            ? ''
+            : `${compact(c.tokens)}${c.limit ? ` of ${compact(c.limit)}` : ''}${c.compactions ? ` · ${c.compactions}×` : ''}`
+        }
+        title={`${c.limitSource === 'assumed' ? 'Context limit assumed from the model. ' : ''}${c.compactions ? `Compacted ${c.compactions}×.` : ''}`}
+      />
+      <Stat
+        label="Subagents"
+        value={s.running ? `${s.running} running` : String(s.done + s.failed)}
+        hint={s.running ? `${s.done} done` : s.failed ? `${s.failed} stopped` : ''}
+      />
+    </div>
+  )
+}
 
-      <Actions r={r} d={d} />
+type Tab = 'overview' | 'activity' | 'subagents' | 'files' | 'details'
+
+function Tabs({ tabs, cur, set }: { tabs: { id: Tab; label: string; n?: number }[]; cur: Tab; set: (t: Tab) => void }) {
+  return (
+    <div class="tabs" role="tablist">
+      {tabs.map((t) => (
+        <button key={t.id} role="tab" aria-selected={cur === t.id} class={`tab${cur === t.id ? ' on' : ''}`} onClick={() => set(t.id)}>
+          {t.label}
+          {t.n ? <span class="n">{t.n}</span> : null}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+// ---- Overview
+
+function WorktreesUsed({ r }: { r: SessionRow }) {
+  const [status, setStatus] = useState<Map<string, WorktreeStatus>>(new Map())
+  const key = r.worktrees.map((w) => w.path).join('\n')
+  useEffect(() => {
+    let live = true
+    setStatus(new Map())
+    for (const w of r.worktrees.slice(0, 6)) {
+      api
+        .worktreeStatus(w.path)
+        .then((st) => live && setStatus((m) => new Map(m).set(w.path, st)))
+        .catch(() => {})
+    }
+    return () => {
+      live = false
+    }
+  }, [r.sessionId, key])
+  if (!r.worktrees.length) return null
+  const describe = (st: WorktreeStatus | undefined) => {
+    if (!st) return <span class="faint">checking…</span>
+    if (st.error) return <span class="faint">{st.error}</span>
+    const bits: string[] = []
+    if (st.changed) bits.push(`${st.changed} changed`)
+    if (st.untracked) bits.push(`${st.untracked} untracked`)
+    if (st.ahead) bits.push(`↑${st.ahead} unpushed`)
+    if (!st.upstream) bits.push('never pushed')
+    return bits.length ? <span class="wt-state warn">{bits.join(' · ')}</span> : <span class="wt-state ok">clean</span>
+  }
+  return (
+    <section>
+      <h3>Worktrees</h3>
+      <ul class="wt-list">
+        {r.worktrees.map((w) => (
+          <li key={w.path}>
+            <button
+              class="link-btn wt-n"
+              title="Show sessions that worked in this worktree"
+              onClick={() => {
+                worktreeFilter.value = w.path
+                view.value = 'sessions'
+              }}
+            >
+              {w.name}
+            </button>
+            <span class="wt-b" title={shortPath(w.path, home.value)}>
+              {w.branch ?? 'detached'} · {w.files} file{w.files === 1 ? '' : 's'} touched
+            </span>
+            <span class="wt-s">{describe(status.get(w.path))}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function Notes({ r }: { r: SessionRow }) {
+  const [value, setValue] = useState(r.notes ?? '')
+  const [open, setOpen] = useState(!!r.notes)
+  useEffect(() => {
+    setValue(r.notes ?? '')
+    setOpen(!!r.notes)
+  }, [r.sessionId])
+  if (!open)
+    return (
+      <button class="link-btn small" onClick={() => setOpen(true)}>
+        + Add a note
+      </button>
+    )
+  return (
+    <section>
+      <h3>Notes</h3>
+      <textarea
+        class="input notes"
+        rows={3}
+        placeholder="Only stored in this app"
+        aria-label="Notes"
+        autoFocus={!r.notes}
+        value={value}
+        onInput={(e) => setValue((e.target as HTMLTextAreaElement).value)}
+        onBlur={() => {
+          if ((value || null) !== (r.notes ?? null)) void setMeta(r, { notes: value || null })
+          if (!value) setOpen(false)
+        }}
+      />
+    </section>
+  )
+}
+
+function Clamped({ text }: { text: string }) {
+  const [more, setMore] = useState(false)
+  const long = text.length > 320
+  return (
+    <>
+      <p class={`prose small-prose${long && !more ? ' clamp' : ''}`}>{text}</p>
+      {long && (
+        <button class="link-btn small" onClick={() => setMore(!more)}>
+          {more ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </>
+  )
+}
+
+function Overview({ r }: { r: SessionRow }) {
+  return (
+    <>
+      {r.status === 'needs_you' && (
+        <div class="callout" role="status">
+          <div>
+            <strong>Waiting for you</strong>
+            {r.waitingFor ?? 'Open its terminal to answer.'}
+          </div>
+        </div>
+      )}
       {r.permissionMode === 'bypassPermissions' && !isLiveInteractive(r) && (
         <p class="note">This session ran with bypass permissions, which is not restored on resume.</p>
       )}
-      {error && <p class="note error">Couldn't load details: {error}</p>}
+      <section>
+        <h3>Summary</h3>
+        {r.summary ? <p class="prose">{r.summary}</p> : <p class="faint small">Claude Code hasn't written a summary for this session yet.</p>}
+      </section>
+      {r.lastMessage && r.lastMessage !== r.summary && (
+        <section>
+          <h3>Latest from Claude</h3>
+          <Clamped text={r.lastMessage} />
+        </section>
+      )}
+      <WorktreesUsed r={r} />
+      {r.firstPrompt && (
+        <section>
+          <h3>First prompt</h3>
+          <Clamped text={r.firstPrompt} />
+        </section>
+      )}
+      <Notes r={r} />
+    </>
+  )
+}
 
+// ---- Activity
+
+type Block = { kind: 'msg'; m: PeekMessage } | { kind: 'tools'; items: PeekMessage[] }
+
+function blocks(msgs: PeekMessage[]): Block[] {
+  const out: Block[] = []
+  for (const m of msgs) {
+    const last = out[out.length - 1]
+    if (m.role === 'tool') {
+      if (last?.kind === 'tools') last.items.push(m)
+      else out.push({ kind: 'tools', items: [m] })
+    } else out.push({ kind: 'msg', m })
+  }
+  return out
+}
+
+function Activity({ d }: { d: SessionDetail | null }) {
+  if (!d) return <p class="faint small">Loading…</p>
+  if (!d.recent.length) return <p class="faint small">No messages yet.</p>
+  return (
+    <ol class="peek">
+      {blocks(d.recent).map((b, i) =>
+        b.kind === 'tools' ? (
+          <li key={i}>
+            <details class="tools">
+              <summary>
+                {b.items.length} tool call{b.items.length === 1 ? '' : 's'} ·{' '}
+                {[...new Set(b.items.map((t) => t.toolName ?? 'tool'))].slice(0, 4).join(', ')}
+              </summary>
+              {b.items.map((t, j) => (
+                <div key={j} class="tool-line" title={t.text}>
+                  <span class="t-name">{t.toolName ?? 'tool'}</span>
+                  <span class="t-arg">{t.text.replace(/^\S+\s*/, '')}</span>
+                </div>
+              ))}
+            </details>
+          </li>
+        ) : b.m.role === 'system' ? (
+          <li key={i} class="msg-system">
+            — {b.m.text} {relTime(b.m.at, now.value)} —
+          </li>
+        ) : (
+          <li key={i} class={`msg-${b.m.role}`}>
+            <div class="msg-head">
+              <span>{b.m.role === 'user' ? 'You' : 'Claude'}</span>
+              <span title={exactTime(b.m.at)}>{relTime(b.m.at, now.value)}</span>
+            </div>
+            <div class="msg-body">{b.m.text}</div>
+          </li>
+        ),
+      )}
+    </ol>
+  )
+}
+
+// ---- Subagents, files, details
+
+function Subagents({ d }: { d: SessionDetail | null }) {
+  if (!d) return <p class="faint small">Loading…</p>
+  return (
+    <ul class="subagents">
+      {d.subagents.map((s) => (
+        <li key={s.agentId}>
+          <span class={`sa-status sa-${s.status}`}>{s.status.replace('_', ' ')}</span>
+          <span class="sa-type">{s.agentType ?? 'agent'}</span>
+          <ModelName model={s.model} />
+          {s.description && (
+            <span class="sa-desc" title={s.description}>
+              {s.description}
+            </span>
+          )}
+          <span class="sa-meta" title={`Started ${exactTime(s.startedAt)}`}>
+            {relTime(s.lastActivityAt, now.value)}
+            {s.lastTool && ` · ${s.lastTool}`}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Files({ d }: { d: SessionDetail | null }) {
+  if (!d) return <p class="faint small">Loading…</p>
+  const files = d.filesTouched
+  return (
+    <ul class="files">
+      {files.slice(0, 200).map((f) => {
+        const i = f.lastIndexOf('/')
+        return (
+          <li key={f} title={f}>
+            <code>
+              <span class="f-dir">{shortPath(f.slice(0, i + 1), home.value)}</span>
+              {f.slice(i + 1)}
+            </code>
+          </li>
+        )
+      })}
+      {files.length > 200 && <li class="faint">and {files.length - 200} more</li>}
+    </ul>
+  )
+}
+
+function Details({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
+  const byModel = d ? Object.entries(d.tokensByModel) : []
+  return (
+    <>
       <section>
         <dl class="kv">
           <dt>Directory</dt>
           <dd>
             {r.cwd ? <Copyable text={r.cwd} label="Directory" /> : '—'}
-            {r.cwdExists === false && <span class="note error"> no longer exists</span>}
+            {r.cwdExists === false && <span class="warn-text"> no longer exists</span>}
           </dd>
           <dt>Session ID</dt>
           <dd>
@@ -281,33 +530,19 @@ export function Drawer() {
           <dd>
             <Copyable text={r.transcriptPath} label="Transcript path" />
           </dd>
-          <dt>Branch</dt>
+          {r.userLabel && (
+            <>
+              <dt>Claude's title</dt>
+              <dd>{r.label}</dd>
+            </>
+          )}
+          <dt>Started</dt>
+          <dd>{exactTime(r.startedAt) || '—'}</dd>
+          <dt>Status from</dt>
           <dd>
-            {r.gitBranch ?? '—'}
-            {r.pr && (
-              <>
-                {' · '}
-                {safeHttpUrl(r.pr.url) ? (
-                  <a href={safeHttpUrl(r.pr.url)!} target="_blank" rel="noreferrer noopener">
-                    {r.pr.repository}#{r.pr.number}
-                  </a>
-                ) : (
-                  `${r.pr.repository}#${r.pr.number}`
-                )}
-              </>
-            )}
-          </dd>
-          <dt>Activity</dt>
-          <dd title={exactTime(r.lastActivityAt)}>
-            {relTime(r.lastActivityAt, now.value)} · started {exactTime(r.startedAt) || '—'}
-          </dd>
-          <dt>Model</dt>
-          <dd class="model-list">
-            {r.model ? [r.model, ...r.models].map((m) => <ModelBadge key={m} model={m} />) : '—'}
-          </dd>
-          <dt>Context</dt>
-          <dd>
-            <ContextBar r={r} />
+            {r.statusSource}
+            {r.pid != null && ` · pid ${r.pid}`}
+            {d?.tty && ` · ${d.tty}`}
           </dd>
           {r.permissionMode && (
             <>
@@ -326,66 +561,25 @@ export function Drawer() {
             </>
           )}
         </dl>
-        <Notes r={r} />
       </section>
-
-      {(r.summary || r.firstPrompt) && (
-        <section>
-          {r.summary && (
-            <>
-              <h3>Summary</h3>
-              <p class="prose">{r.summary}</p>
-            </>
-          )}
-          {r.firstPrompt && (
-            <>
-              <h3>First prompt</h3>
-              <p class="prose clamp">{r.firstPrompt}</p>
-            </>
-          )}
-        </section>
-      )}
-
-      {d && d.recent.length > 0 && (
-        <section>
-          <h3>Recent messages</h3>
-          <ol class="peek">
-            {d.recent.map((m, i) => (
-              <li key={m.uuid ?? i} class={`msg msg-${m.role}`}>
-                <div class="msg-head">
-                  <span>{m.role === 'tool' ? (m.toolName ?? 'tool') : m.role}</span>
-                  <span class="muted" title={exactTime(m.at)}>
-                    {relTime(m.at, now.value)}
-                  </span>
-                </div>
-                <div class="msg-body">{m.text}</div>
-              </li>
-            ))}
-          </ol>
-          {d.lastTool && (
-            <p class="small muted">
-              Last tool: <code>{d.lastTool.name}</code> {d.lastTool.summary} · {relTime(d.lastTool.at, now.value)}
-            </p>
-          )}
-        </section>
-      )}
 
       {d && (
         <section>
           <h3>Context over time</h3>
           <Sparkline d={d} />
+          <p class="faint small">
+            <ContextBar r={r} wide />
+          </p>
           {d.compactions.length > 0 && (
-            <p class="small muted">
-              {d.compactions.length} compaction{d.compactions.length === 1 ? '' : 's'}:{' '}
+            <p class="faint small">
+              Compactions:{' '}
               {d.compactions
                 .slice(-4)
-                .map((c) => `${c.trigger} ${relTime(c.at, now.value)}${c.preTokens ? ` at ${compact(c.preTokens)}` : ''}`)
+                .map((c) => `${c.trigger}${c.idle ? ' (idle)' : ''} ${relTime(c.at, now.value)}${c.preTokens ? ` at ${compact(c.preTokens)}` : ''}`)
                 .join(', ')}
             </p>
           )}
-          {r.context.compactions >= 3 && (
-            <p class="note">This session has compacted several times. A handoff note or a fresh session may serve better.</p>
-          )}
+          {r.context.compactions >= 3 && <p class="note">This session has compacted several times. A fresh session with a handoff note may serve better.</p>}
         </section>
       )}
 
@@ -411,7 +605,7 @@ export function Drawer() {
                   <td class="num">{compact(t.output)}</td>
                   <td class="num">{compact(t.cacheRead)}</td>
                   <td class="num">{compact(t.cacheWrite5m + t.cacheWrite1h)}</td>
-                  <td class="num">{t.usd == null ? '—' : `~$${t.usd.toFixed(2)}`}</td>
+                  <td class="num">{t.usd == null ? '—' : `$${t.usd.toFixed(2)}`}</td>
                 </tr>
               ))}
             </tbody>
@@ -421,48 +615,11 @@ export function Drawer() {
                 <td class="num" colSpan={4}>
                   {compact(totalTokens(r.tokens))}
                 </td>
-                <td class="num">{r.cost.usd == null ? '—' : `${r.cost.source === 'reported' ? '' : '~'}$${r.cost.usd.toFixed(2)}`}</td>
+                <td class="num">{costShort(r.cost)}</td>
               </tr>
             </tfoot>
           </table>
-        </section>
-      )}
-
-      {d && d.subagents.length > 0 && (
-        <section>
-          <h3>
-            Subagents <span class="muted small"><SubagentCell r={r} /></span>
-          </h3>
-          <ul class="subagents">
-            {d.subagents.map((s) => (
-              <li key={s.agentId}>
-                <span class={`sa-status sa-${s.status}`}>{s.status.replace('_', ' ')}</span>
-                <span class="sa-type">{s.agentType ?? 'agent'}</span>
-                <span class="muted">{shortModel(s.model)}</span>
-                <span class="sa-desc" title={s.description ?? ''}>
-                  {s.description}
-                </span>
-                <span class="muted small" title={`Started ${exactTime(s.startedAt)}`}>
-                  {relTime(s.lastActivityAt, now.value)}
-                  {s.lastTool && ` · ${s.lastTool}`}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {d && d.filesTouched.length > 0 && (
-        <section>
-          <h3>Files touched</h3>
-          <ul class="files">
-            {d.filesTouched.slice(0, 60).map((f) => (
-              <li key={f}>
-                <code>{f}</code>
-              </li>
-            ))}
-            {d.filesTouched.length > 60 && <li class="muted">and {d.filesTouched.length - 60} more</li>}
-          </ul>
+          <p class="faint small">Per-model figures are priced with learned rates; the total is Claude Code's own when it has one.</p>
         </section>
       )}
 
@@ -471,13 +628,90 @@ export function Drawer() {
           <h3>Hook events</h3>
           <ul class="files">
             {d.hookEvents.slice(-10).map((h, i) => (
-              <li key={i} class="small">
-                <code>{h.event}</code> <span class="muted">{relTime(h.at, now.value)}</span> {h.detail}
+              <li key={i}>
+                <code>{h.event}</code> <span class="faint">{relTime(h.at, now.value)}</span> {h.detail}
               </li>
             ))}
           </ul>
         </section>
       )}
+    </>
+  )
+}
+
+export function Drawer() {
+  const id = drawerId.value
+  const r = id ? rows.value.get(id) : undefined
+  const { detail: d, error } = useDetail(id)
+  if (!id) return null
+  const close = (
+    <button class="icon-btn" aria-label="Close details (Esc)" title="Close (Esc)" onClick={() => (drawerId.value = null)}>
+      <IconClose />
+    </button>
+  )
+  if (!r)
+    return (
+      <aside class="drawer" aria-label="Session details">
+        <div class="drawer-top">
+          <div class="drawer-status">
+            <span class="spacer" />
+            {close}
+          </div>
+          <p class="muted">This session is no longer listed (its transcript may have been deleted).</p>
+        </div>
+      </aside>
+    )
+
+  const tabs: { id: Tab; label: string; n?: number }[] = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'activity', label: 'Activity' },
+  ]
+  if (r.subagents.running + r.subagents.done + r.subagents.failed > 0)
+    tabs.push({ id: 'subagents', label: 'Subagents', n: r.subagents.running + r.subagents.done + r.subagents.failed })
+  if (d?.filesTouched.length) tabs.push({ id: 'files', label: 'Files', n: d.filesTouched.length })
+  tabs.push({ id: 'details', label: 'Details' })
+  const tab: Tab = tabs.some((t) => t.id === drawerTab.value) ? drawerTab.value : 'overview'
+
+  return (
+    <aside class="drawer" aria-label="Session details" key={id}>
+      <div class="drawer-top">
+        <div class="drawer-status">
+          <StatusBadge r={r} />
+          <span class="faint small">· active {relTime(r.lastActivityAt, now.value)}</span>
+          <span class="spacer" />
+          <button
+            class="icon-btn"
+            aria-pressed={r.pinned}
+            aria-label={r.pinned ? 'Unpin' : 'Pin to top'}
+            title={r.pinned ? 'Unpin (p)' : 'Pin to top (p)'}
+            onClick={() => setMeta(r, { pinned: !r.pinned })}
+          >
+            <IconPin filled={r.pinned} />
+          </button>
+          {close}
+        </div>
+        <EditableTitle r={r} />
+        <div class="drawer-sub">
+          <TitleMeta r={r} />
+          {r.model && (
+            <>
+              <span class="sep">·</span>
+              <ModelName model={r.model} />
+            </>
+          )}
+        </div>
+        <Actions r={r} d={d} />
+        {error && <p class="note error">Couldn't load details: {error}</p>}
+        <StatStrip r={r} />
+        <Tabs tabs={tabs} cur={tab} set={(t) => (drawerTab.value = t)} />
+      </div>
+      <div class="drawer-body">
+        {tab === 'overview' && <Overview r={r} />}
+        {tab === 'activity' && <Activity d={d} />}
+        {tab === 'subagents' && <Subagents d={d} />}
+        {tab === 'files' && <Files d={d} />}
+        {tab === 'details' && <Details r={r} d={d} />}
+      </div>
     </aside>
   )
 }

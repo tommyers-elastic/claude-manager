@@ -208,6 +208,12 @@ export const statusFilter = persisted<DerivedStatus[]>('cm.statusFilter', [])
 export const kindFilter = persisted<'' | 'interactive' | 'background'>('cm.kindFilter', '')
 export const modelFilter = persisted<string>('cm.modelFilter', '')
 export const dirFilter = persisted<string>('cm.dirFilter', '')
+/** Path of a linked worktree: only sessions that worked in it. */
+export const worktreeFilter = signal<string>('')
+/** Sidebar "Archived": only archived sessions. */
+export const archivedOnly = signal(false)
+export const sidebarCollapsed = persisted('cm.sidebarCollapsed', false)
+export const drawerTab = persisted<'overview' | 'activity' | 'subagents' | 'files' | 'details'>('cm.drawerTab', 'overview')
 export type SortKey = 'activity' | 'age' | 'tokens' | 'cost' | 'size' | 'context' | 'label'
 export const sort = persisted<{ key: SortKey; dir: 1 | -1 } | null>('cm.sort', null)
 export const searchResults = signal<import('../../shared/types.ts').SearchHit[] | null>(null)
@@ -224,23 +230,10 @@ export function showToast(text: string, command?: string) {
   }, command ? 12000 : 4000)
 }
 
-export const COLUMN_IDS = [
-  'status',
-  'label',
-  'dir',
-  'branch',
-  'activity',
-  'age',
-  'tokens',
-  'cost',
-  'size',
-  'kind',
-  'model',
-  'subagents',
-  'context',
-] as const
+/** Columns after the session title (which always shows). */
+export const COLUMN_IDS = ['model', 'subagents', 'context', 'tokens', 'cost', 'size', 'kind', 'age', 'activity'] as const
 export type ColumnId = (typeof COLUMN_IDS)[number]
-export const hiddenColumns = persisted<ColumnId[]>('cm.hiddenColumns', ['age', 'size', 'kind'])
+export const hiddenColumns = persisted<ColumnId[]>('cm.hiddenColumns.v2', ['tokens', 'size', 'kind', 'age'])
 
 // ---------------------------------------------------------------------------
 // Derived lists
@@ -267,8 +260,12 @@ export const filtered = computed(() => {
   const kf = kindFilter.value
   const mf = modelFilter.value
   const df = dirFilter.value
+  const wf = worktreeFilter.value
+  const ao = archivedOnly.value
   const out: SessionRow[] = []
   for (const r of rows.value.values()) {
+    if (ao && !r.archived) continue
+    if (wf && !r.worktrees.some((w) => w.path === wf)) continue
     if (sf.length && !sf.includes(r.status)) continue
     if (kf && r.kind !== kf && !(kf === 'interactive' && r.kind == null)) continue
     if (mf && r.model !== mf && !r.models.includes(mf)) continue
@@ -279,8 +276,9 @@ export const filtered = computed(() => {
   return out
 })
 
-const isHiddenArchived = (r: SessionRow) => r.archived && !isLive(r) && !showArchived.value
-const isHiddenStale = (r: SessionRow) => r.status === 'stale' && !r.pinned && !showStale.value
+const isHiddenArchived = (r: SessionRow) => r.archived && !isLive(r) && !showArchived.value && !archivedOnly.value
+const isHiddenStale = (r: SessionRow) =>
+  r.status === 'stale' && !r.pinned && !showStale.value && !archivedOnly.value && !statusFilter.value.includes('stale')
 
 export const staleHiddenCount = computed(
   () => filtered.value.filter((r) => !isHiddenArchived(r) && r.status === 'stale' && !r.pinned).length,
@@ -387,6 +385,8 @@ const userInputsKey = computed(() =>
     kindFilter.value,
     modelFilter.value,
     dirFilter.value,
+    worktreeFilter.value,
+    archivedOnly.value,
     sort.value,
     groupBy.value,
     showStale.value,
@@ -442,14 +442,31 @@ export const allModels = computed(() => {
   return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)
 })
 
-export const allDirs = computed(() => {
+/** Repositories (or directories) with how many non-stale, non-archived sessions they have, busiest first. */
+export const dirCounts = computed(() => {
   const m = new Map<string, number>()
   for (const r of rows.value.values()) {
     const k = r.repoName ?? r.cwd
-    if (k) m.set(k, (m.get(k) ?? 0) + 1)
+    if (!k || (r.archived && !isLive(r))) continue
+    m.set(k, (m.get(k) ?? 0) + (r.status === 'stale' ? 0 : 1))
   }
-  return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)
+  return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
 })
+export const allDirs = computed(() => dirCounts.value.map(([k]) => k))
+
+/** Clear every list filter (sidebar scope, search, chips). */
+export function clearFilters() {
+  batch(() => {
+    filterText.value = ''
+    statusFilter.value = []
+    kindFilter.value = ''
+    modelFilter.value = ''
+    dirFilter.value = ''
+    worktreeFilter.value = ''
+    archivedOnly.value = false
+    searchResults.value = null
+  })
+}
 
 // ---------------------------------------------------------------------------
 // View (reflected in the URL hash so a reload keeps it)

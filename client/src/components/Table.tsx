@@ -1,16 +1,16 @@
 import type { JSX } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
-import type { SessionRow } from '../../../shared/types.ts'
-import { copyWithToast, safeHttpUrl, setMeta } from '../actions.ts'
+import type { Cost, SessionRow } from '../../../shared/types.ts'
+import { isBackground, isLiveInteractive, primaryLabel, primaryLaunch, runLaunch, safeHttpUrl, setMeta } from '../actions.ts'
 import {
   STATUS_LABEL,
   bytes,
   compact,
-  costText,
   costTitle,
   duration,
   exactTime,
   modelFamily,
+  plainLine,
   relTime,
   shortModel,
   shortPath,
@@ -21,8 +21,12 @@ import {
   type ColumnId,
   type SortKey,
   applyPendingOrder,
+  archivedOnly,
   checked,
+  clearFilters,
   drawerId,
+  filterText,
+  groupBy,
   hiddenColumns,
   home,
   meta,
@@ -39,9 +43,13 @@ import {
   shownSections,
   sort,
   staleHiddenCount,
+  statusCounts,
+  statusFilter,
   toggleChecked,
   visibleIds,
+  worktreeFilter,
 } from '../store.ts'
+import { IconCheck, IconPin, StatusGlyph } from './Icons.tsx'
 
 interface Column {
   id: ColumnId
@@ -51,10 +59,11 @@ interface Column {
   cell: (r: SessionRow) => JSX.Element | string
 }
 
+/** Status as glyph + word (drawer header, dialogs). */
 export function StatusBadge({ r }: { r: SessionRow }) {
   return (
-    <span class={`badge s-${r.status}`} title={r.waitingFor ?? STATUS_LABEL[r.status]}>
-      <span class="dot" aria-hidden="true" />
+    <span class={`status-label s-${r.status}`} title={r.waitingFor ?? STATUS_LABEL[r.status]}>
+      <StatusGlyph status={r.status} />
       {STATUS_LABEL[r.status]}
     </span>
   )
@@ -78,26 +87,6 @@ export function DirPath({ cwd, repo, gone }: { cwd: string; repo: string | null;
   return <span class={`dir-path${gone ? ' gone' : ''}`}>{body}</span>
 }
 
-function DirCell({ r }: { r: SessionRow }) {
-  if (!r.cwd) return <span class="muted">—</span>
-  return (
-    <span class="dir" title={r.cwd + (r.cwdExists === false ? '\n(directory no longer exists)' : '')}>
-      <DirPath cwd={r.cwd} repo={r.repoName} gone={r.cwdExists === false} />
-      <button
-        class="icon-btn copy"
-        aria-label="Copy directory path"
-        title="Copy path"
-        onClick={(e) => {
-          e.stopPropagation()
-          void copyWithToast(r.cwd!, 'Path')
-        }}
-      >
-        <CopyIcon />
-      </button>
-    </span>
-  )
-}
-
 export function CopyIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
@@ -107,22 +96,28 @@ export function CopyIcon() {
   )
 }
 
-export function ContextBar({ r }: { r: SessionRow }) {
+/** Cost for the list: no estimate marker (the tooltip and drawer say which it is); a lower bound keeps ≥. */
+export function costShort(c: Cost): string {
+  if (c.usd == null || c.source === 'unknown') return '—'
+  const v = c.usd >= 100 ? c.usd.toFixed(0) : c.usd.toFixed(2)
+  return (c.source === 'partial' ? '≥$' : '$') + v
+}
+
+export function ContextBar({ r, wide }: { r: SessionRow; wide?: boolean }) {
   const c = r.context
   const cfg = meta.value?.config
-  if (c.tokens == null) return <span class="muted" title="No context data">—</span>
+  if (c.tokens == null) return <span class="faint">—</span>
   const pct = c.pct
   const level = pct == null || !cfg ? '' : pct >= cfg.contextDangerPct ? 'danger' : pct >= cfg.contextWarnPct ? 'warn' : ''
-  const assumed = c.limitSource === 'assumed'
   const title = [
     `Context at last request: ${c.tokens.toLocaleString()} tokens`,
     c.limit != null
-      ? assumed
-        ? `~ means the limit is assumed (${c.limit.toLocaleString()}): this model hasn't auto-compacted yet, which is how the real limit is learned.`
+      ? c.limitSource === 'assumed'
+        ? `Against an assumed ${c.limit.toLocaleString()} limit: this model hasn't auto-compacted yet, which is how the real limit is learned.`
         : `Limit ${c.limit.toLocaleString()}, learned from this model's automatic compactions.`
       : 'Limit unknown',
     c.compactions
-      ? `↻ ${c.compactions} compaction${c.compactions === 1 ? '' : 's'}${c.lastCompactedAt ? `, last ${exactTime(c.lastCompactedAt)}` : ''}`
+      ? `Compacted ${c.compactions} time${c.compactions === 1 ? '' : 's'}${c.lastCompactedAt ? `, last ${exactTime(c.lastCompactedAt)}` : ''}`
       : 'Never compacted',
   ].join('\n')
   return (
@@ -130,109 +125,183 @@ export function ContextBar({ r }: { r: SessionRow }) {
       <span class="ctx-bar" aria-hidden="true">
         <span class={`ctx-fill ${level}`} style={{ width: `${Math.min(100, pct ?? 0)}%` }} />
       </span>
-      <span class="num">{compact(c.tokens)}</span>
-      {pct != null && (
-        <span class="num ctx-pct">
-          {assumed ? '~' : ''}
-          {Math.round(pct)}%
-        </span>
-      )}
-      {c.compactions > 0 && <span class="muted num ctx-compactions">↻{c.compactions}</span>}
+      {pct != null ? <span class="num ctx-pct">{Math.round(pct)}%</span> : <span class="num">{compact(c.tokens)}</span>}
+      {wide && <span class="faint">{compact(c.tokens)} tokens</span>}
     </span>
   )
 }
 
 export function SubagentCell({ r }: { r: SessionRow }) {
   const s = r.subagents
-  if (!s.running && !s.done && !s.failed) return <span class="muted">—</span>
+  if (!s.running && !s.done && !s.failed) return <span class="faint">—</span>
   const parts: string[] = []
   if (s.running) parts.push(`${s.running} running`)
   if (s.done) parts.push(`${s.done} done`)
-  if (s.failed) parts.push(`${s.failed} failed`)
+  if (s.failed) parts.push(`${s.failed} stopped`)
   return (
-    <span class="subs">
+    <span class="subs" title={`Subagents: ${parts.join(', ')}`}>
       {s.running > 0 && <span class="pulse" aria-hidden="true" />}
-      {parts.join(' · ')}
+      {s.running ? `${s.running} running` : `${s.done + s.failed}`}
     </span>
   )
 }
 
-export function ModelBadge({ model }: { model: string | null }) {
-  return <span class={`model-badge m-${modelFamily(model)}`}>{shortModel(model)}</span>
+export function ModelName({ model }: { model: string | null }) {
+  if (!model) return <span class="faint">—</span>
+  return (
+    <span class={`model m-${modelFamily(model)}`} title={model}>
+      {shortModel(model)}
+    </span>
+  )
 }
 
 export function displayLabel(r: SessionRow) {
   return r.userLabel ?? r.label
 }
 
+const isLiveStatus = (r: SessionRow) => r.status === 'needs_you' || r.status === 'working' || r.status === 'idle'
+
+/** What the second line of a live row says. */
+export function subLine(r: SessionRow): { text: string; waiting: boolean } | null {
+  if (r.status === 'needs_you') return { text: r.waitingFor ? `Waiting: ${r.waitingFor}` : 'Waiting for you', waiting: true }
+  if (!isLiveStatus(r)) return null
+  const t = plainLine(r.lastMessage)
+  return t ? { text: t, waiting: false } : null
+}
+
+/** repo · branch-or-worktree · #PR */
+export function TitleMeta({ r, noRepo }: { r: SessionRow; noRepo?: boolean }) {
+  const wt = r.worktrees[0]
+  const branch = wt ? wt.branch : r.gitBranch
+  const pr = r.pr && safeHttpUrl(r.pr.url)
+  const parts: JSX.Element[] = []
+  if (r.repoName && !noRepo) parts.push(<span class="repo">{r.repoName}</span>)
+  if (wt)
+    parts.push(
+      <button
+        class="wt-chip"
+        title={`Worked in worktree ${wt.name}${wt.branch ? ` (${wt.branch})` : ''}${
+          r.worktrees.length > 1 ? `\nAlso: ${r.worktrees.slice(1).map((w) => w.name).join(', ')}` : ''
+        }\nClick to show sessions that used it`}
+        onClick={(e) => {
+          e.stopPropagation()
+          worktreeFilter.value = wt.path
+        }}
+      >
+        ⎇ {wt.name}
+        {r.worktrees.length > 1 && <span class="more">+{r.worktrees.length - 1}</span>}
+      </button>,
+    )
+  else if (branch)
+    parts.push(
+      <span class="branch" title={branch}>
+        {branch}
+      </span>,
+    )
+  if (r.pr)
+    parts.push(
+      pr ? (
+        <a class="pr" href={pr} target="_blank" rel="noreferrer noopener" onClick={(e) => e.stopPropagation()} title={`${r.pr.repository}#${r.pr.number}`}>
+          #{r.pr.number}
+        </a>
+      ) : (
+        <span class="pr">#{r.pr.number}</span>
+      ),
+    )
+  return (
+    <span class="title-meta">
+      {parts.map((p, i) => (
+        <>
+          {i > 0 && <span class="sep">·</span>}
+          {p}
+        </>
+      ))}
+    </span>
+  )
+}
+
+function RowActions({ r }: { r: SessionRow }) {
+  const live = isLiveInteractive(r)
+  return (
+    <span class="row-actions">
+      <button
+        class="btn small"
+        tabIndex={-1}
+        onClick={(e) => {
+          e.stopPropagation()
+          primaryLaunch(r)
+        }}
+        title={live ? 'Focus its terminal or fork it' : 'Resume in a new terminal (r)'}
+      >
+        {primaryLabel(r)}
+      </button>
+      {(live || isBackground(r)) && (
+        <button
+          class="btn small"
+          tabIndex={-1}
+          onClick={(e) => {
+            e.stopPropagation()
+            void runLaunch(r, 'fork')
+          }}
+          title="Fork: claude --resume <id> --fork-session (the original is untouched)"
+        >
+          Fork
+        </button>
+      )}
+    </span>
+  )
+}
+
+function TitleCell({ r }: { r: SessionRow }) {
+  const sub = subLine(r)
+  return (
+    <div class="title-cell">
+      <span title={r.waitingFor ?? STATUS_LABEL[r.status]}>
+        <StatusGlyph status={r.status} />
+      </span>
+      <div class="title-main">
+        <div class="title-line">
+          {r.pinned && (
+            <span class="pin" title="Pinned">
+              <IconPin filled />
+            </span>
+          )}
+          <span
+            class="title-text"
+            title={[displayLabel(r), r.summary, r.firstPrompt && `First prompt: ${r.firstPrompt}`].filter(Boolean).join('\n\n')}
+          >
+            {displayLabel(r)}
+          </span>
+          {r.isCoordinator && (
+            <span class="tag" title="Coordinator: has spawned many subagents or background work">
+              coordinator
+            </span>
+          )}
+          <TitleMeta r={r} noRepo={groupBy.value === 'repo' && !sort.value} />
+        </div>
+        {sub && <div class={`sub-line${sub.waiting ? ' waiting' : ''}`}>{sub.text}</div>}
+      </div>
+      <RowActions r={r} />
+    </div>
+  )
+}
+
 const COLUMNS: Column[] = [
   {
-    id: 'status',
-    title: 'Status',
-    cell: (r) => (
-      <span class="status-cell">
-        <StatusBadge r={r} />
-        {r.waitingFor && <span class="waiting">{r.waitingFor}</span>}
-        {r.status === 'idle' && r.subagents.running > 0 && (
-          <span class="waiting muted">{r.subagents.running} subagents</span>
-        )}
-      </span>
-    ),
+    id: 'model',
+    title: 'Model',
+    cell: (r) => {
+      const others = r.models.filter((m) => m !== r.model)
+      return (
+        <span title={[r.model, others.length ? `Also used: ${others.map(shortModel).join(', ')}` : ''].filter(Boolean).join('\n')}>
+          <ModelName model={r.model} />
+          {others.length > 0 && <span class="faint"> +{others.length}</span>}
+        </span>
+      )
+    },
   },
-  {
-    id: 'label',
-    title: 'Session',
-    sortKey: 'label',
-    className: 'col-label',
-    cell: (r) => (
-      <span
-        class="label"
-        title={[displayLabel(r), r.summary, r.firstPrompt && `First prompt: ${r.firstPrompt}`].filter(Boolean).join('\n\n')}
-      >
-        {r.pinned && (
-          <span class="pin" aria-label="Pinned" title="Pinned">
-            ●
-          </span>
-        )}
-        {r.isCoordinator && (
-          <span class="tag" title="Coordinator: has spawned many subagents or background work">
-            coord
-          </span>
-        )}
-        <span class="label-text">{displayLabel(r)}</span>
-      </span>
-    ),
-  },
-  { id: 'dir', title: 'Directory', className: 'col-dir', cell: (r) => <DirCell r={r} /> },
-  {
-    id: 'branch',
-    title: 'Branch',
-    className: 'col-branch',
-    cell: (r) => (
-      <span class="branch" title={r.gitBranch ?? ''}>
-        <span class="branch-name">{r.gitBranch ?? '—'}</span>
-        {r.pr && (safeHttpUrl(r.pr.url) ? (
-          <a class="pr" href={safeHttpUrl(r.pr.url)!} target="_blank" rel="noreferrer noopener" onClick={(e) => e.stopPropagation()}>
-            #{r.pr.number}
-          </a>
-        ) : (
-          <span class="pr">#{r.pr.number}</span>
-        ))}
-      </span>
-    ),
-  },
-  {
-    id: 'activity',
-    title: 'Activity',
-    sortKey: 'activity',
-    cell: (r) => <span title={exactTime(r.lastActivityAt)}>{relTime(r.lastActivityAt, now.value)}</span>,
-  },
-  {
-    id: 'age',
-    title: 'Age',
-    sortKey: 'age',
-    cell: (r) => <span title={exactTime(r.startedAt)}>{duration(r.startedAt, now.value)}</span>,
-  },
+  { id: 'subagents', title: 'Agents', className: 'num', cell: (r) => <SubagentCell r={r} /> },
+  { id: 'context', title: 'Context', sortKey: 'context', cell: (r) => <ContextBar r={r} /> },
   {
     id: 'tokens',
     title: 'Tokens',
@@ -245,48 +314,38 @@ const COLUMNS: Column[] = [
     title: 'Cost',
     sortKey: 'cost',
     className: 'num',
-    cell: (r) => <span title={costTitle(r.cost)}>{costText(r.cost)}</span>,
+    cell: (r) => (
+      <span class="cost" title={`${costTitle(r.cost)}\n${compact(totalTokens(r.tokens))} tokens`}>
+        {costShort(r.cost)}
+      </span>
+    ),
   },
   {
     id: 'size',
     title: 'Size',
     sortKey: 'size',
     className: 'num',
-    cell: (r) => (
-      <span title={`${r.messageCount.toLocaleString()} messages, ${r.toolCallCount.toLocaleString()} tool calls`}>
-        {bytes(r.transcriptBytes)} <span class="muted">· {compact(r.messageCount)}</span>
-      </span>
-    ),
+    cell: (r) => <span title={`${r.messageCount.toLocaleString()} messages, ${r.toolCallCount.toLocaleString()} tool calls`}>{bytes(r.transcriptBytes)}</span>,
   },
   {
     id: 'kind',
     title: 'Kind',
-    cell: (r) => (
-      <span>
-        {r.kind === 'background' ? 'bg' : r.kind === 'interactive' ? 'tty' : <span class="muted">—</span>}
-        {r.pid != null && <span class="muted num"> {r.pid}</span>}
-      </span>
-    ),
+    cell: (r) => <span>{r.kind === 'background' ? 'background' : r.kind === 'interactive' ? 'terminal' : '—'}</span>,
   },
   {
-    id: 'model',
-    title: 'Model',
-    cell: (r) => {
-      const others = r.models.filter((m) => m !== r.model)
-      if (!r.model) return <span class="muted">—</span>
-      return (
-        <span
-          class="model-cell"
-          title={[r.model, others.length ? `Also used: ${others.map(shortModel).join(', ')}` : ''].filter(Boolean).join('\n')}
-        >
-          <ModelBadge model={r.model} />
-          {others.length > 0 && <span class="muted small">+{others.length}</span>}
-        </span>
-      )
-    },
+    id: 'age',
+    title: 'Age',
+    sortKey: 'age',
+    className: 'num',
+    cell: (r) => <span title={exactTime(r.startedAt)}>{duration(r.startedAt, now.value)}</span>,
   },
-  { id: 'subagents', title: 'Subagents', cell: (r) => <SubagentCell r={r} /> },
-  { id: 'context', title: 'Context', sortKey: 'context', cell: (r) => <ContextBar r={r} /> },
+  {
+    id: 'activity',
+    title: 'Active',
+    sortKey: 'activity',
+    className: 'num',
+    cell: (r) => <span title={exactTime(r.lastActivityAt)}>{relTime(r.lastActivityAt, now.value)}</span>,
+  },
 ]
 
 export const ALL_COLUMNS = COLUMNS.map(({ id, title }) => ({ id, title }))
@@ -294,7 +353,7 @@ export const ALL_COLUMNS = COLUMNS.map(({ id, title }) => ({ id, title }))
 const SECTION_TITLE: Record<string, string> = {
   needs_you: 'Needs you',
   working: 'Working',
-  idle: 'Idle (open)',
+  idle: 'Idle',
   failed: 'Failed',
   stopped: 'Stopped',
   recent: 'Recent',
@@ -302,17 +361,17 @@ const SECTION_TITLE: Record<string, string> = {
 }
 
 function SortHeader({ c }: { c: Column }) {
-  if (!c.sortKey) return <th class={c.className}>{c.title}</th>
+  if (!c.sortKey) return <th class={`${c.className ?? ""} c-${c.id}`}>{c.title}</th>
   const s = sort.value
   const active = s?.key === c.sortKey
   const next = () => {
-    if (!active) sort.value = { key: c.sortKey!, dir: c.sortKey === 'label' ? 1 : -1 }
-    else if (s!.dir === (c.sortKey === 'label' ? 1 : -1)) sort.value = { key: c.sortKey!, dir: s!.dir === 1 ? -1 : 1 }
+    if (!active) sort.value = { key: c.sortKey!, dir: -1 }
+    else if (s!.dir === -1) sort.value = { key: c.sortKey!, dir: 1 }
     else sort.value = null
   }
   return (
-    <th class={c.className} aria-sort={active ? (s!.dir === 1 ? 'ascending' : 'descending') : 'none'}>
-      <button class="th-btn" onClick={next} title="Sort (click again to reverse, third click restores grouping)">
+    <th class={`${c.className ?? ""} c-${c.id}`} aria-sort={active ? (s!.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+      <button class="th-btn" onClick={next} title="Sort (click again to reverse, a third time to restore grouping)">
         {c.title}
         {active && <span aria-hidden="true">{s!.dir === 1 ? ' ↑' : ' ↓'}</span>}
       </button>
@@ -344,21 +403,25 @@ export function SessionTable() {
   const cols = COLUMNS.filter((c) => !hiddenColumns.value.includes(c.id))
   const sections = shownSections.value
   const all = rows.value
-  const tbodyRef = useRef<HTMLDivElement>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
 
   // Keep the keyboard selection in view.
   useEffect(() => {
     if (!selectedId.value) return
-    const el = tbodyRef.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(selectedId.value)}"]`)
+    const el = wrapRef.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(selectedId.value)}"]`)
     el?.scrollIntoView({ block: 'nearest' })
   }, [selectedId.value])
 
   const total = sections.reduce((n, s) => n + s.ids.filter((id) => all.has(id)).length, 0)
+  const span = cols.length + 2
+  const anyFilter = !!(filterText.value.trim() || statusFilter.value.length || archivedOnly.value || worktreeFilter.value)
+  // Reassurance at a glance: say so when nothing is waiting.
+  const calm = groupBy.value === 'status' && !sort.value && !anyFilter && !(statusCounts.value.needs_you ?? 0) && total > 0
 
   return (
     <div
-      class="table-wrap"
-      ref={tbodyRef}
+      class={`table-wrap${checked.value.size ? ' has-checked' : ''}`}
+      ref={wrapRef}
       onMouseEnter={pointerActive}
       onMouseMove={pointerActive}
       onMouseLeave={releaseFreeze}
@@ -372,21 +435,38 @@ export function SessionTable() {
         <thead>
           <tr>
             <SelectAll />
+            <th class="col-title">
+              <button class="th-btn" onClick={() => (sort.value = sort.value?.key === 'label' ? null : { key: 'label', dir: 1 })}>
+                Session{sort.value?.key === 'label' ? ' ↑' : ''}
+              </button>
+            </th>
             {cols.map((c) => (
               <SortHeader key={c.id} c={c} />
             ))}
           </tr>
         </thead>
+        {calm && (
+          <tbody>
+            <tr class="calm-row">
+              <td />
+              <td colSpan={span - 1}>
+                <span class="calm">
+                  <IconCheck /> Nothing needs you right now
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        )}
         {sections.map((s) => {
           const ids = s.ids.filter((id) => all.has(id))
           if (!ids.length) return null
           return (
             <tbody key={s.key}>
               {s.title && (
-                <tr class="group-row">
-                  <th colSpan={cols.length + 1} scope="rowgroup">
+                <tr class={`group-row${s.status === 'needs_you' ? ' g-needs' : ''}`}>
+                  <th colSpan={span} scope="rowgroup">
                     {s.status ? SECTION_TITLE[s.status] : s.title}
-                    <span class="muted num"> {ids.length}</span>
+                    <span class="group-count num">{ids.length}</span>
                   </th>
                 </tr>
               )}
@@ -394,16 +474,26 @@ export function SessionTable() {
                 const r = all.get(id)!
                 const sel = selectedId.value === id
                 const on = checked.value.has(id)
-                const moved = movedAt.value.has(id)
+                const cls = [
+                  'row',
+                  sel && 'selected',
+                  on && 'checked',
+                  r.status === 'stale' && 'dim',
+                  r.status === 'needs_you' && 'needs',
+                  r.archived && 'archived',
+                  movedAt.value.has(id) && 'moved',
+                  subLine(r) && 'two-line',
+                ]
+                  .filter(Boolean)
+                  .join(' ')
                 return (
                   <tr
                     key={id}
                     data-id={id}
-                    class={`row${sel ? ' selected' : ''}${on ? ' checked' : ''}${r.status === 'stale' ? ' dim' : ''}${r.archived ? ' archived' : ''}${moved ? ' moved' : ''}`}
+                    class={cls}
                     aria-selected={sel}
                     onClick={(e) => {
                       if (e.shiftKey) {
-                        // Shift-click selects a range instead of opening the drawer.
                         e.preventDefault()
                         getSelection()?.removeAllRanges()
                         toggleChecked(id, true)
@@ -433,8 +523,11 @@ export function SessionTable() {
                         }}
                       />
                     </td>
+                    <td class="col-title">
+                      <TitleCell r={r} />
+                    </td>
                     {cols.map((c) => (
-                      <td key={c.id} class={c.className}>
+                      <td key={c.id} class={`meta-col ${c.className ?? ''} c-${c.id}`}>
                         {c.cell(r)}
                       </td>
                     ))}
@@ -445,31 +538,25 @@ export function SessionTable() {
           )
         })}
       </table>
-      {total === 0 && <p class="empty">No sessions match.</p>}
-      {!showStale.value && staleHiddenCount.value > 0 && (
-        <button class="show-stale" onClick={() => (showStale.value = true)}>
-          Show {staleHiddenCount.value} stale
-        </button>
+      {total === 0 && (
+        <div class="empty">
+          <strong>No sessions match</strong>
+          {filterText.value.trim() ? (
+            <>Press ↵ in the search box to search transcripts for “{filterText.value.trim()}”.</>
+          ) : (
+            <button class="link-btn" onClick={clearFilters}>
+              Clear filters
+            </button>
+          )}
+        </div>
       )}
-      {showStale.value && staleHiddenCount.value > 0 && (
-        <button class="show-stale" onClick={() => (showStale.value = false)}>
-          Hide stale
-        </button>
+      {staleHiddenCount.value > 0 && (
+        <div class="list-foot">
+          <button class="link-btn" onClick={() => (showStale.value = !showStale.value)}>
+            {showStale.value ? 'Hide stale sessions' : `Show ${staleHiddenCount.value} stale session${staleHiddenCount.value === 1 ? '' : 's'}`}
+          </button>
+        </div>
       )}
-      {total > 0 && <Legend />}
     </div>
-  )
-}
-
-/** The table's shorthand, spelled out once. */
-function Legend() {
-  return (
-    <p class="legend">
-      <span><b>$</b> Claude Code's own cost</span>
-      <span><b>~$</b> estimate (Claude Code has no up-to-date figure)</span>
-      <span><b>≥$</b> lower bound (a model has no known price)</span>
-      <span><b>~%</b> context against an assumed limit</span>
-      <span><b>↻</b> compactions</span>
-    </p>
   )
 }

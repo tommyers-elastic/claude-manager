@@ -1,15 +1,16 @@
-import type { ComponentChildren, RefObject } from 'preact'
+import type { RefObject } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { AppConfig, DerivedStatus, SessionRow } from '../../../shared/types.ts'
+import type { AppConfig, SessionRow } from '../../../shared/types.ts'
 import { bulkMeta, exportRows } from '../actions.ts'
 import { api } from '../api.ts'
-import { STATUS_LABEL, STATUS_ORDER, compact, shortModel } from '../format.ts'
+import { STATUS_LABEL, shortModel } from '../format.ts'
 import {
   allDirs,
   allModels,
   archivedCount,
+  archivedOnly,
   checked,
-  connection,
+  clearFilters,
   dirFilter,
   filterText,
   groupBy,
@@ -19,6 +20,7 @@ import {
   modelFilter,
   notifyPermission,
   requestNotifyPermission,
+  rows,
   searchError,
   searchResults,
   searching,
@@ -26,13 +28,13 @@ import {
   showArchived,
   showStale,
   showToast,
-  statusCounts,
   statusFilter,
-  rows,
   view,
   visibleIds,
+  worktreeFilter,
 } from '../store.ts'
 import { hooksModal } from './Dialogs.tsx'
+import { IconClose, IconDisplay, IconFilter, IconMore, IconSearch } from './Icons.tsx'
 import { ALL_COLUMNS } from './Table.tsx'
 
 export async function updateConfig(patch: Partial<AppConfig>) {
@@ -76,7 +78,7 @@ const STALE_PRESETS: [string, number | null][] = [
   ['Never hide', null],
 ]
 
-function StaleSelect() {
+export function StaleSelect() {
   const cfg = meta.value?.config
   if (!cfg) return null
   const preset = STALE_PRESETS.some(([, v]) => v === cfg.staleDays)
@@ -116,7 +118,7 @@ function StaleSelect() {
   )
 }
 
-function Settings({ onClose }: { onClose: () => void }) {
+export function Settings({ onClose }: { onClose: () => void }) {
   const cfg = meta.value?.config
   if (!cfg) return null
   const num = (k: 'contextWarnPct' | 'contextDangerPct') => (
@@ -177,26 +179,6 @@ function Settings({ onClose }: { onClose: () => void }) {
         </label>
       </fieldset>
       <fieldset>
-        <legend>Columns</legend>
-        <div class="col-grid">
-          {ALL_COLUMNS.filter((c) => c.id !== 'label').map((c) => (
-            <label class="check" key={c.id}>
-              <input
-                type="checkbox"
-                checked={!hiddenColumns.value.includes(c.id)}
-                onChange={(e) => {
-                  const on = (e.target as HTMLInputElement).checked
-                  hiddenColumns.value = on
-                    ? hiddenColumns.value.filter((x) => x !== c.id)
-                    : [...hiddenColumns.value, c.id]
-                }}
-              />
-              {c.title}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset>
         <legend>Hooks</legend>
         <p class="small muted">
           {meta.value?.hooksInstalled
@@ -211,36 +193,8 @@ function Settings({ onClose }: { onClose: () => void }) {
   )
 }
 
-function Chip<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string
-  value: T | ''
-  options: { value: T; label: string }[]
-  onChange: (v: T | '') => void
-}) {
-  return (
-    <select
-      class={`input chip${value ? ' active' : ''}`}
-      aria-label={`Filter by ${label.toLowerCase()}`}
-      value={value}
-      onChange={(e) => onChange((e.target as HTMLSelectElement).value as T | '')}
-    >
-      <option value="">{label}: any</option>
-      {options.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-    </select>
-  )
-}
-
 /** Closes a popover on an outside click or Escape. */
-function useDismiss(open: boolean, anchor: RefObject<HTMLElement | null>, close: () => void) {
+export function useDismiss(open: boolean, anchor: RefObject<HTMLElement | null>, close: () => void) {
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent) => {
@@ -266,11 +220,139 @@ const rowsFor = (ids: Iterable<string>) => {
   return [...ids].map((id) => all.get(id)).filter((r): r is SessionRow => r != null)
 }
 
-/** Export of every visible row, offered while nothing is selected. */
-function ExportMenu() {
+
+function Menu<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  value: T | ''
+  options: { value: T; label: string }[]
+  onChange: (v: T | '') => void
+}) {
+  return (
+    <fieldset>
+      <legend>{label}</legend>
+      <select
+        class="input"
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange((e.target as HTMLSelectElement).value as T | '')}
+      >
+        <option value="">Any</option>
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </fieldset>
+  )
+}
+
+function usePopover() {
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLDivElement>(null)
   useDismiss(open, anchor, () => setOpen(false))
+  return { open, setOpen, anchor }
+}
+
+function FilterButton() {
+  const { open, setOpen, anchor } = usePopover()
+  const n = (kindFilter.value ? 1 : 0) + (modelFilter.value ? 1 : 0)
+  return (
+    <div class="popover-anchor" ref={anchor}>
+      <button class={`btn ghost${n ? ' active' : ''}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <IconFilter /> Filter{n ? ` · ${n}` : ''}
+      </button>
+      {open && (
+        <div class="popover" role="dialog" aria-label="Filter sessions">
+          <Menu
+            label="Kind"
+            value={kindFilter.value}
+            options={[
+              { value: 'interactive', label: 'Interactive (terminal)' },
+              { value: 'background', label: 'Background' },
+            ]}
+            onChange={(v) => (kindFilter.value = v)}
+          />
+          <Menu
+            label="Model"
+            value={modelFilter.value}
+            options={allModels.value.map((x) => ({ value: x, label: shortModel(x) }))}
+            onChange={(v) => (modelFilter.value = v)}
+          />
+          <Menu
+            label="Repository"
+            value={dirFilter.value}
+            options={allDirs.value.map((x) => ({ value: x, label: x }))}
+            onChange={(v) => (dirFilter.value = v)}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function DisplayButton() {
+  const { open, setOpen, anchor } = usePopover()
+  return (
+    <div class="popover-anchor" ref={anchor}>
+      <button class="btn ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <IconDisplay /> Display
+      </button>
+      {open && (
+        <div class="popover" role="dialog" aria-label="Display options">
+          <fieldset>
+            <legend>Group by</legend>
+            <div class="seg" role="group" aria-label="Group by">
+              {(['status', 'repo'] as const).map((g) => (
+                <button key={g} class={groupBy.value === g ? 'on' : ''} aria-pressed={groupBy.value === g} onClick={() => (groupBy.value = g)}>
+                  {g === 'status' ? 'Status' : 'Repository'}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Stale and archived</legend>
+            <StaleSelect />
+            <label class="check">
+              <input type="checkbox" checked={showStale.value} onChange={(e) => (showStale.value = (e.target as HTMLInputElement).checked)} />
+              Show stale sessions
+            </label>
+            <label class="check">
+              <input type="checkbox" checked={showArchived.value} onChange={(e) => (showArchived.value = (e.target as HTMLInputElement).checked)} />
+              Show archived{archivedCount.value ? ` (${archivedCount.value})` : ''}
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend>Columns</legend>
+            <div class="col-grid">
+              {ALL_COLUMNS.map((c) => (
+                <label class="check" key={c.id}>
+                  <input
+                    type="checkbox"
+                    checked={!hiddenColumns.value.includes(c.id)}
+                    onChange={(e) => {
+                      const on = (e.target as HTMLInputElement).checked
+                      hiddenColumns.value = on ? hiddenColumns.value.filter((x) => x !== c.id) : [...hiddenColumns.value, c.id]
+                    }}
+                  />
+                  {c.title}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MoreMenu() {
+  const { open, setOpen, anchor } = usePopover()
   const n = visibleIds.value.length
   const run = (f: 'csv' | 'json') => {
     setOpen(false)
@@ -278,19 +360,19 @@ function ExportMenu() {
   }
   return (
     <div class="popover-anchor" ref={anchor}>
-      <button class="btn" aria-haspopup="menu" aria-expanded={open} disabled={!n} onClick={() => setOpen(!open)}>
-        Export
+      <button class="icon-btn" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <IconMore />
       </button>
       {open && (
-        <div class="menu" role="menu" aria-label="Export visible sessions">
-          <p class="menu-note small muted">
-            {n} visible session{n === 1 ? '' : 's'}
+        <div class="menu" role="menu">
+          <p class="menu-note">
+            Export {n} visible session{n === 1 ? '' : 's'}
           </p>
-          <button role="menuitem" onClick={() => run('csv')}>
-            CSV
+          <button role="menuitem" disabled={!n} onClick={() => run('csv')}>
+            Export as CSV
           </button>
-          <button role="menuitem" onClick={() => run('json')}>
-            JSON
+          <button role="menuitem" disabled={!n} onClick={() => run('json')}>
+            Export as JSON
           </button>
         </div>
       )}
@@ -298,224 +380,144 @@ function ExportMenu() {
   )
 }
 
-function BulkBar() {
+/** Floating bar for the checked rows. */
+export function BulkBar() {
   const sel = checked.value
-  if (!sel.size) return null
+  if (!sel.size || view.value !== 'sessions') return null
   const ids = [...sel]
   const vis = visibleIds.value
   const hidden = ids.filter((id) => !vis.includes(id)).length
-  // Export in display order, then anything selected but now hidden.
   const ordered = () => [...vis.filter((id) => sel.has(id)), ...ids.filter((id) => !vis.includes(id))]
-  const Act = ({ onClick, children }: { onClick: () => void; children: ComponentChildren }) => (
-    <button class="link-btn" onClick={onClick}>
-      {children}
-    </button>
-  )
   return (
-    <div class="top-row bulk-bar" role="region" aria-label="Selected sessions">
+    <div class="bulk-bar" role="region" aria-label="Selected sessions">
       <strong class="num">{sel.size} selected</strong>
-      {hidden > 0 && <span class="muted small">({hidden} hidden by filters)</span>}
-      <span class="dotsep" aria-hidden="true">·</span>
-      <Act onClick={() => bulkMeta(ids, { archived: true })}>Archive</Act>
-      <Act onClick={() => bulkMeta(ids, { archived: false })}>Unarchive</Act>
-      <span class="dotsep" aria-hidden="true">·</span>
-      <Act onClick={() => bulkMeta(ids, { pinned: true })}>Pin</Act>
-      <Act onClick={() => bulkMeta(ids, { pinned: false })}>Unpin</Act>
-      <span class="dotsep" aria-hidden="true">·</span>
-      <Act onClick={() => exportRows(rowsFor(ordered()), 'csv')}>Export CSV</Act>
-      <Act onClick={() => exportRows(rowsFor(ordered()), 'json')}>Export JSON</Act>
-      <span class="dotsep" aria-hidden="true">·</span>
-      <Act onClick={() => setChecked([])}>Clear</Act>
-      <span class="muted small hint">Shift-click selects a range · x toggles · Esc clears</span>
-    </div>
-  )
-}
-
-function ViewSwitch() {
-  const v = view.value
-  return (
-    <div class="seg" role="group" aria-label="View">
-      <button class={v === 'sessions' ? 'on' : ''} aria-pressed={v === 'sessions'} onClick={() => (view.value = 'sessions')}>
-        Sessions
-      </button>
-      <button class={v === 'usage' ? 'on' : ''} aria-pressed={v === 'usage'} onClick={() => (view.value = 'usage')}>
-        Usage
-      </button>
-      <button class={v === 'worktrees' ? 'on' : ''} aria-pressed={v === 'worktrees'} onClick={() => (view.value = 'worktrees')}>
-        Worktrees
+      {hidden > 0 && <span class="hidden-note">{hidden} hidden by filters</span>}
+      <button onClick={() => bulkMeta(ids, { archived: true })}>Archive</button>
+      <button onClick={() => bulkMeta(ids, { archived: false })}>Unarchive</button>
+      <span class="divider" />
+      <button onClick={() => bulkMeta(ids, { pinned: true })}>Pin</button>
+      <button onClick={() => bulkMeta(ids, { pinned: false })}>Unpin</button>
+      <span class="divider" />
+      <button onClick={() => exportRows(rowsFor(ordered()), 'csv')}>CSV</button>
+      <button onClick={() => exportRows(rowsFor(ordered()), 'json')}>JSON</button>
+      <span class="divider" />
+      <button onClick={() => setChecked([])} aria-label="Clear selection" title="Clear (Esc)">
+        <IconClose />
       </button>
     </div>
   )
 }
 
-export function Header() {
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const anchor = useRef<HTMLDivElement>(null)
-  useDismiss(settingsOpen, anchor, () => setSettingsOpen(false))
-  const sessionsView = view.value === 'sessions'
-  const m = meta.value
-  const counts = statusCounts.value
-  const conn = connection.value
-  const anyFilter =
-    filterText.value || statusFilter.value.length || kindFilter.value || modelFilter.value || dirFilter.value
-
-  const toggleStatus = (s: DerivedStatus) => {
-    const cur = statusFilter.value
-    statusFilter.value = cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]
-    if (s === 'stale' && !cur.includes(s)) showStale.value = true
-  }
-
-  const hasBackground = [...rows.value.values()].some((r) => r.kind === 'background' && r.status !== 'stale')
+function SearchBox() {
+  const [focused, setFocused] = useState(false)
+  const q = filterText.value.trim()
+  const submit = () => void runSearch(filterText.value)
   return (
-    <header class="top">
-      <div class="top-row">
-        <h1 class="brand">
-          <Logo />
-          <span>Claude sessions</span>
-        </h1>
-        <ViewSwitch />
-        {sessionsView && (
-          <nav class="counts" aria-label="Sessions by status">
-            {STATUS_ORDER.map((s) =>
-              counts[s] ? (
-                <button
-                  key={s}
-                  class={`count s-${s}${statusFilter.value.includes(s) ? ' on' : ''}`}
-                  aria-pressed={statusFilter.value.includes(s)}
-                  onClick={() => toggleStatus(s)}
-                  title={`Show only ${STATUS_LABEL[s].toLowerCase()}`}
-                >
-                  <span class="dot" aria-hidden="true" />
-                  <span class="num">{counts[s]}</span> {STATUS_LABEL[s]}
-                </button>
-              ) : null,
-            )}
-          </nav>
-        )}
-        <span class="spacer" />
-        {m?.indexing && m.indexing.done < m.indexing.total && (
-          <span class="muted small">
-            Indexing {m.indexing.done}/{m.indexing.total}
-          </span>
-        )}
-        {m && (
-          <span class="muted small num" title="Tokens across all sessions since local midnight">
-            {compact(m.tokensToday)} tokens today
-          </span>
-        )}
-        {m && (m.daemon?.running || hasBackground) && (
-          <span
-            class={`health ${m.daemon?.running ? 'ok' : 'off'}`}
-            title={`Claude Code's background-session daemon (runs claude --bg sessions): ${m.daemon?.detail ?? 'unknown'}`}
-          >
-            <span class="dot" aria-hidden="true" /> bg daemon {m.daemon?.running ? 'on' : 'off'}
-          </span>
-        )}
-        <span class={`health ${conn === 'live' ? 'ok' : 'bad'}`} title={`Connection: ${conn}`}>
-          <span class="dot" aria-hidden="true" /> {conn === 'live' ? 'live' : conn}
-        </span>
-        <div class="popover-anchor" ref={anchor}>
-          <button class="btn" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)}>
-            Settings
+    <form
+      class="search-box"
+      role="search"
+      onSubmit={(e) => {
+        e.preventDefault()
+        submit()
+      }}
+    >
+      <span class="search-ico">
+        <IconSearch />
+      </span>
+      <input
+        id="search"
+        class="input"
+        type="search"
+        autocomplete="off"
+        placeholder="Filter sessions…"
+        aria-label="Filter sessions; press Enter to search transcripts"
+        value={filterText.value}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setTimeout(() => setFocused(false), 120)}
+        onInput={(e) => {
+          filterText.value = (e.target as HTMLInputElement).value
+          if (!filterText.value) searchResults.value = null
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            filterText.value = ''
+            searchResults.value = null
+            ;(e.target as HTMLInputElement).blur()
+          }
+        }}
+      />
+      {!q && <kbd>/</kbd>}
+      {focused && q && !searchResults.value && (
+        <div class="search-suggest">
+          <button type="submit" onMouseDown={(e) => e.preventDefault()} onClick={submit}>
+            <IconSearch />
+            <span>
+              Search transcripts for <span class="q">“{q}”</span>
+            </span>
+            <kbd>↵</kbd>
           </button>
-          {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} />}
-        </div>
-      </div>
-      {sessionsView && (
-        <div class="top-row filters">
-          <form
-            class="search"
-            role="search"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void runSearch(filterText.value)
-            }}
-          >
-            <input
-              id="search"
-              class="input"
-              type="search"
-              placeholder="Filter sessions (/)  ·  Enter searches transcripts"
-              aria-label="Filter sessions; press Enter to search transcripts"
-              value={filterText.value}
-              onInput={(e) => {
-                filterText.value = (e.target as HTMLInputElement).value
-                if (!filterText.value) searchResults.value = null
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  filterText.value = ''
-                  searchResults.value = null
-                  ;(e.target as HTMLInputElement).blur()
-                }
-              }}
-            />
-            <button class="btn" type="submit" disabled={!filterText.value.trim() || searching.value}>
-              {searching.value ? 'Searching…' : 'Search transcripts'}
-            </button>
-          </form>
-          <Chip
-            label="Kind"
-            value={kindFilter.value}
-            options={[
-              { value: 'interactive', label: 'Interactive' },
-              { value: 'background', label: 'Background' },
-            ]}
-            onChange={(v) => (kindFilter.value = v)}
-          />
-          <Chip
-            label="Model"
-            value={modelFilter.value}
-            options={allModels.value.map((x) => ({ value: x, label: shortModel(x) }))}
-            onChange={(v) => (modelFilter.value = v)}
-          />
-          <Chip
-            label="Directory"
-            value={dirFilter.value}
-            options={allDirs.value.map((x) => ({ value: x, label: x }))}
-            onChange={(v) => (dirFilter.value = v)}
-          />
-          {anyFilter ? (
-            <button
-              class="link-btn"
-              onClick={() => {
-                filterText.value = ''
-                statusFilter.value = []
-                kindFilter.value = ''
-                modelFilter.value = ''
-                dirFilter.value = ''
-                searchResults.value = null
-              }}
-            >
-              Clear filters
-            </button>
-          ) : null}
-          <span class="spacer" />
-          <div class="seg" role="group" aria-label="Group by">
-            <button class={groupBy.value === 'status' ? 'on' : ''} aria-pressed={groupBy.value === 'status'} onClick={() => (groupBy.value = 'status')}>
-              By status
-            </button>
-            <button class={groupBy.value === 'repo' ? 'on' : ''} aria-pressed={groupBy.value === 'repo'} onClick={() => (groupBy.value = 'repo')}>
-              By repo
-            </button>
-          </div>
-          <StaleSelect />
-          <label class="check small">
-            <input type="checkbox" checked={showStale.value} onChange={(e) => (showStale.value = (e.target as HTMLInputElement).checked)} />
-            Stale
-          </label>
-          <label class="check small">
-            <input
-              type="checkbox"
-              checked={showArchived.value}
-              onChange={(e) => (showArchived.value = (e.target as HTMLInputElement).checked)}
-            />
-            Archived{archivedCount.value ? ` (${archivedCount.value})` : ''}
-          </label>
-          {checked.value.size === 0 && <ExportMenu />}
         </div>
       )}
-      {sessionsView && <BulkBar />}
+      {searching.value && <span class="sr-only">Searching</span>}
+    </form>
+  )
+}
+
+function Chip({ k, v, onClear }: { k: string; v: string; onClear: () => void }) {
+  return (
+    <span class="chip">
+      <span class="k">{k}</span> {v}
+      <button aria-label={`Remove ${k} filter`} onClick={onClear}>
+        <IconClose />
+      </button>
+    </span>
+  )
+}
+
+function ActiveChips() {
+  const out = []
+  if (statusFilter.value.length)
+    out.push(<Chip key="s" k="Status" v={statusFilter.value.map((s) => STATUS_LABEL[s]).join(', ')} onClear={() => (statusFilter.value = [])} />)
+  if (archivedOnly.value) out.push(<Chip key="a" k="Only" v="archived" onClear={() => (archivedOnly.value = false)} />)
+  if (dirFilter.value) out.push(<Chip key="d" k="Repo" v={dirFilter.value} onClear={() => (dirFilter.value = '')} />)
+  if (worktreeFilter.value) {
+    const name = worktreeFilter.value.split('/').pop() ?? worktreeFilter.value
+    out.push(<Chip key="w" k="Worktree" v={name} onClear={() => (worktreeFilter.value = '')} />)
+  }
+  if (kindFilter.value) out.push(<Chip key="k" k="Kind" v={kindFilter.value} onClear={() => (kindFilter.value = '')} />)
+  if (modelFilter.value) out.push(<Chip key="m" k="Model" v={shortModel(modelFilter.value)} onClear={() => (modelFilter.value = '')} />)
+  if (!out.length) return null
+  return (
+    <div class="chips">
+      {out}
+      {out.length > 1 && (
+        <button class="link-btn small" onClick={clearFilters}>
+          Clear all
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** The Sessions view's toolbar: title, search, filters, display. */
+export function Toolbar() {
+  const n = visibleIds.value.length
+  return (
+    <header class="toolbar">
+      <h2>
+        Sessions <span class="num">{n}</span>
+      </h2>
+      <SearchBox />
+      <ActiveChips />
+      <span class="spacer" />
+      {meta.value?.indexing && meta.value.indexing.done < meta.value.indexing.total && (
+        <span class="faint small">
+          Indexing {meta.value.indexing.done}/{meta.value.indexing.total}
+        </span>
+      )}
+      <FilterButton />
+      <DisplayButton />
+      <MoreMenu />
     </header>
   )
 }

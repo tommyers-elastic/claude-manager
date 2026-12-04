@@ -139,3 +139,15 @@ export const STATUS_ORDER: DerivedStatus[] = ['needs_you', 'working', 'idle', 'f
 export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 }
+
+/** One readable line from Markdown-ish text: drop emphasis, code ticks, list and heading markers. */
+export function plainLine(s: string | null | undefined): string {
+  if (!s) return ''
+  return s
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/^\s*(?:[-*+]|\d+\.|#{1,6})\s+/gm, '')
+    .replace(/(\*\*|__|`)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+}

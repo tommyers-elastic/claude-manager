@@ -3,7 +3,7 @@ import type { RepoWorktrees, WorktreeInfo, WorktreeStatus, WorktreesReport } fro
 import { copyWithToast, safeHttpUrl } from '../actions.ts'
 import { api } from '../api.ts'
 import { exactTime, relTime, shortPath } from '../format.ts'
-import { drawerId, home, meta, now, rows, selectedId } from '../store.ts'
+import { drawerId, home, meta, now, rows, selectedId, view, worktreeFilter } from '../store.ts'
 import { CopyIcon } from './Table.tsx'
 
 /** git status takes ~2 s per worktree in a large repo: a few at a time. */
@@ -129,7 +129,22 @@ function WorktreeRow({ w, st }: { w: WorktreeInfo; st: WorktreeStatus | undefine
             none found
           </span>
         )}
-        {w.sessions > 1 && <span class="muted small"> · {w.sessions} sessions</span>}
+        {w.sessions > 1 && !w.isMain && (
+          <>
+            {' · '}
+            <button
+              class="link-btn small"
+              title="List these sessions"
+              onClick={() => {
+                worktreeFilter.value = w.path
+                view.value = 'sessions'
+              }}
+            >
+              {w.sessions} sessions
+            </button>
+          </>
+        )}
+        {w.sessions > 1 && w.isMain && <span class="muted small"> · {w.sessions} sessions</span>}
       </td>
       <td>
         <StatusCell w={w} st={st} />
@@ -215,8 +230,8 @@ export function WorktreesView() {
             {checking > 0 && <span class="muted small">checking git status for {checking}…</span>}
           </p>
           <p class="usage-note">
-            Git repositories your sessions ran in. A session counts as using a worktree if it started there or read or
-            edited files there. Read-only: the app runs <code>git worktree list</code> and <code>git status</code>, and
+            Git repositories your sessions ran in. A session, or any of its subagents, counts as using a worktree if it
+            read or edited files there. Read-only: the app runs <code>git worktree list</code> and <code>git status</code>, and
             never removes anything. Copy the remove command to run it yourself; git refuses while there are uncommitted
             changes.
           </p>
