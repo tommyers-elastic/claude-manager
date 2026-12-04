@@ -137,21 +137,16 @@ export function buildCommand(row: SessionRow, action: LaunchAction, defaultRoot:
   return `cd ${shellQuote(row.cwd)} && ${env}claude --resume ${row.sessionId}${fork}`
 }
 
-const RECENT_WRITE_MS = 2 * 60_000
-
 /**
- * Could something still be writing this transcript? Any doubt counts as yes:
- * a live pid, a listed process, a background session still working, or a
- * transcript written in the last two minutes (catches processes the CLI
- * doesn't list).
+ * Could another process still be writing this transcript? The CLI registers
+ * every running session (pid file, listed by `claude agents`), so that list is
+ * the evidence: a live pid, a background session still working, or an entry
+ * the CLI reports as active. Any doubt counts as yes. File timestamps aren't
+ * used: a session that has exited can't write, however recently it did.
  */
 async function stillLive(row: SessionRow, roots: string[]): Promise<string | null> {
   if (row.pid && pidAlive(row.pid)) return `it is running (pid ${row.pid})`
   if (row.bgState === 'working' || row.bgState === 'blocked') return 'it is a background session that is still running'
-  try {
-    const st = fs.statSync(row.transcriptPath)
-    if (Date.now() - st.mtimeMs < RECENT_WRITE_MS) return 'its transcript was written in the last two minutes'
-  } catch {}
   try {
     for (const root of roots) {
       const live = await pollAgents(roots.length > 1 ? root : undefined)
