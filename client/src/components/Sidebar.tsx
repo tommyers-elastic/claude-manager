@@ -112,7 +112,7 @@ export function Sidebar() {
           <NavItem
             key={s}
             on={inSessions && sf.length === 1 && sf[0] === s && !archivedOnly.value}
-            icon={<StatusGlyph status={s} />}
+            icon={<StatusGlyph status={s} still />}
             label={STATUS_LABEL[s]}
             count={counts[s] ?? 0}
             hot={s === 'needs_you' && (counts[s] ?? 0) > 0}

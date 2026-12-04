@@ -650,6 +650,9 @@ select.input {
   transform-origin: center;
   animation: halo 1.8s var(--ease) infinite;
 }
+.g-working .core {
+  fill: var(--st-work-dot);
+}
 .g-working .track {
   fill: none;
   stroke: color-mix(in srgb, var(--st-work-dot) 25%, transparent);
@@ -662,6 +665,11 @@ select.input {
   stroke-linecap: round;
   transform-origin: center;
   animation: spin 1.1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .g-idle .core {
   fill: var(--st-idle-dot);
@@ -676,11 +684,6 @@ select.input {
 .g-failed .core,
 .g-stopped .core {
   fill: var(--st-error);
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 @keyframes halo {
   0% {

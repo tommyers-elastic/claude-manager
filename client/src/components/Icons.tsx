@@ -111,22 +111,28 @@ export const IconRepo = () => (
   </I>
 )
 
-/** Status as a 14px glyph: the one signal every row leads with. */
-export function StatusGlyph({ status }: { status: DerivedStatus }) {
+/** Status as a 14px glyph: the one signal every row leads with. `still` swaps the working spinner for a dot. */
+export function StatusGlyph({ status, still }: { status: DerivedStatus; still?: boolean }) {
   const cls = `glyph g-${status}`
   switch (status) {
+    case 'working':
+      if (still)
+        return (
+          <svg class={cls} viewBox="0 0 14 14" aria-hidden="true">
+            <circle class="core" cx="7" cy="7" r="4" />
+          </svg>
+        )
+      return (
+        <svg class={cls} viewBox="0 0 14 14" aria-hidden="true">
+          <circle class="track" cx="7" cy="7" r="5" />
+          <path class="arc" d="M7 2a5 5 0 0 1 5 5" />
+        </svg>
+      )
     case 'needs_you':
       return (
         <svg class={cls} viewBox="0 0 14 14" aria-hidden="true">
           <circle class="halo" cx="7" cy="7" r="7" />
           <circle class="core" cx="7" cy="7" r="4" />
-        </svg>
-      )
-    case 'working':
-      return (
-        <svg class={cls} viewBox="0 0 14 14" aria-hidden="true">
-          <circle class="track" cx="7" cy="7" r="5" />
-          <path class="arc" d="M7 2a5 5 0 0 1 5 5" />
         </svg>
       )
     case 'idle':
