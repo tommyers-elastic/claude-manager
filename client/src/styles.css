@@ -269,6 +269,28 @@ kbd {
   flex: none;
   display: block;
 }
+/* Roomy when the sidebar is expanded; the icon-only column keeps the small one. */
+.brand .logo svg {
+  display: block;
+  width: 76px;
+  height: 76px;
+}
+.app.collapsed .brand .logo svg {
+  width: 44px;
+  height: 44px;
+}
+@media (max-width: 1199px) {
+  .brand .logo svg {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (max-width: 1599px) {
+  .app.with-drawer .brand .logo svg {
+    width: 44px;
+    height: 44px;
+  }
+}
 .nav {
   display: flex;
   flex-direction: column;
