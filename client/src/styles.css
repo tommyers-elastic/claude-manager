@@ -1297,6 +1297,9 @@ tr.row.selected .row-actions,
 .ctx-pct {
   min-width: 2.6em;
 }
+.ctx-bar.in-list {
+  width: 60px; /* as wide as the sparkline, so the number lines up either way */
+}
 .ctx-spark {
   flex: none;
   display: block;
