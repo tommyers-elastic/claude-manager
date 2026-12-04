@@ -17,6 +17,18 @@
   --green: #3c7d3a;
   --neutral-bg: #ececea;
   --chart: #2f5fb3; /* single-series bars; validated against both surfaces */
+  --brand: #c4673f;
+  --brand-ink: #fbf3ea;
+  --moved: #fff4c2;
+  /* Model families: tinted pills, text >= 4.5:1 on its own background */
+  --m-opus: #5f43a8;
+  --m-opus-bg: #eee9fa;
+  --m-sonnet: #17706a;
+  --m-sonnet-bg: #def2ef;
+  --m-haiku: #44701c;
+  --m-haiku-bg: #e7f2da;
+  --m-fable: #a8335f;
+  --m-fable-bg: #fbe5ee;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --radius: 4px;
   color-scheme: light dark;
@@ -42,6 +54,17 @@
     --green: #7fbf7a;
     --neutral-bg: #2a2a2e;
     --chart: #6690dd;
+    --brand: #d27a52;
+    --brand-ink: #221a16;
+    --moved: #3a3418;
+    --m-opus: #c0aef3;
+    --m-opus-bg: #2d2642;
+    --m-sonnet: #7fd6cc;
+    --m-sonnet-bg: #19332f;
+    --m-haiku: #b0d886;
+    --m-haiku-bg: #24311a;
+    --m-fable: #f39cc0;
+    --m-fable-bg: #3d1f2d;
   }
 }
 
@@ -58,7 +81,7 @@ body {
 body {
   background: var(--bg);
   color: var(--fg);
-  font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  font: 13.5px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
@@ -115,21 +138,29 @@ pre {
   grid-column: 1 / -1;
   border-bottom: 1px solid var(--line);
   background: var(--bg);
-  padding: 8px 14px 6px;
+  padding: 12px 20px 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
 .top-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 .brand {
-  font-size: 14px;
-  font-weight: 600;
-  margin: 0 6px 0 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin: 0 10px 0 0;
+}
+.logo {
+  flex: none;
+  display: block;
 }
 .main {
   overflow: auto;
@@ -222,6 +253,9 @@ select.input {
 .num-input {
   width: 4.5em;
 }
+.chip {
+  max-width: 190px;
+}
 .chip.active {
   border-color: var(--accent);
   color: var(--accent);
@@ -282,7 +316,7 @@ select.input {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 1px 7px 1px 6px;
+  padding: 2px 9px 2px 7px;
   border-radius: 10px;
   font-size: 12px;
   background: var(--neutral-bg);
@@ -401,7 +435,7 @@ table.sessions {
 }
 .sessions th,
 .sessions td {
-  padding: 4px 10px;
+  padding: 10px 12px;
   text-align: left;
   white-space: nowrap;
   border-bottom: 1px solid var(--line);
@@ -416,6 +450,8 @@ table.sessions {
   font-size: 12px;
   color: var(--fg-2);
   border-bottom: 1px solid var(--line-2);
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 .sessions th.num,
 .sessions td.num {
@@ -428,8 +464,8 @@ table.sessions {
   letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--fg-2);
-  padding-top: 6px;
-  padding-bottom: 4px;
+  padding-top: 16px;
+  padding-bottom: 7px;
 }
 tr.row {
   cursor: pointer;
@@ -449,7 +485,7 @@ tr.row.checked.selected td {
 .sessions th.col-check,
 .sessions td.col-check {
   width: 1px;
-  padding: 4px 2px 4px 10px;
+  padding: 10px 2px 10px 20px;
   cursor: default;
 }
 .col-check input {
@@ -470,7 +506,7 @@ tr.row.archived .label-text {
 .sessions td.col-label {
   width: 100%; /* soaks up spare width; other columns size to content */
   max-width: 0;
-  min-width: 180px;
+  min-width: 260px;
 }
 .label {
   display: flex;
@@ -506,7 +542,7 @@ tr.row.archived .label-text {
   color: var(--amber);
 }
 .sessions td.col-dir {
-  max-width: 260px;
+  max-width: 230px;
 }
 .dir {
   display: flex;
@@ -548,7 +584,7 @@ tr.row:hover .copy,
   visibility: visible;
 }
 .sessions td.col-branch {
-  max-width: 180px;
+  max-width: 170px;
 }
 .branch {
   display: flex;
@@ -561,8 +597,50 @@ tr.row:hover .copy,
   font-family: var(--mono);
   font-size: 12px;
 }
-.model.differs {
-  color: var(--amber);
+.model-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.model-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--neutral-bg);
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.model-badge.m-opus { background: var(--m-opus-bg); color: var(--m-opus); }
+.model-badge.m-sonnet { background: var(--m-sonnet-bg); color: var(--m-sonnet); }
+.model-badge.m-haiku { background: var(--m-haiku-bg); color: var(--m-haiku); }
+.model-badge.m-fable { background: var(--m-fable-bg); color: var(--m-fable); }
+tr.row.dim .model-badge {
+  opacity: 0.75;
+}
+/* A row that just changed section flashes so the eye can follow it. */
+tr.row.moved td {
+  animation: moved 2.4s ease-out;
+}
+@keyframes moved {
+  0%, 30% { background: var(--moved); }
+}
+@media (prefers-reduced-motion: reduce) {
+  tr.row.moved td { animation: none; box-shadow: inset 0 0 0 9999px var(--moved); }
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 14px 20px;
+  font-size: 12px;
+  color: var(--fg-3);
+}
+.legend b {
+  font-weight: 600;
+  color: var(--fg-2);
 }
 .subs {
   display: inline-flex;
@@ -581,9 +659,9 @@ tr.row:hover .copy,
   gap: 6px;
 }
 .ctx-bar {
-  width: 48px;
-  height: 4px;
-  border-radius: 2px;
+  width: 56px;
+  height: 5px;
+  border-radius: 3px;
   background: var(--line);
   overflow: hidden;
 }
@@ -598,11 +676,11 @@ tr.row:hover .copy,
 .ctx-fill.danger {
   background: var(--red);
 }
-.assumed {
-  color: var(--fg-3);
+.ctx-pct {
+  min-width: 3.2em;
 }
 .empty {
-  padding: 24px 14px;
+  padding: 24px 20px;
   color: var(--fg-2);
 }
 .show-stale {
@@ -613,7 +691,7 @@ tr.row:hover .copy,
   background: none;
   border: 0;
   border-bottom: 1px solid var(--line);
-  padding: 8px 14px;
+  padding: 12px 20px;
   text-align: left;
   cursor: pointer;
 }
@@ -1281,4 +1359,17 @@ mark {
   border: 1px solid var(--line-2);
   border-radius: var(--radius);
   box-shadow: 0 2px 10px rgb(0 0 0 / 0.12);
+}
+
+/* Row edges line up with the header's 20px gutter. */
+.sessions tr > :last-child {
+  padding-right: 20px;
+}
+.group-row th {
+  padding-left: 20px;
+}
+.model-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }

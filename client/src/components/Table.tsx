@@ -10,6 +10,7 @@ import {
   costTitle,
   duration,
   exactTime,
+  modelFamily,
   relTime,
   shortModel,
   shortPath,
@@ -25,6 +26,7 @@ import {
   hiddenColumns,
   home,
   meta,
+  movedAt,
   now,
   pendingUpdates,
   pointerActive,
@@ -38,7 +40,6 @@ import {
   sort,
   staleHiddenCount,
   toggleChecked,
-  usualModel,
   visibleIds,
 } from '../store.ts'
 
@@ -112,12 +113,17 @@ export function ContextBar({ r }: { r: SessionRow }) {
   if (c.tokens == null) return <span class="muted" title="No context data">—</span>
   const pct = c.pct
   const level = pct == null || !cfg ? '' : pct >= cfg.contextDangerPct ? 'danger' : pct >= cfg.contextWarnPct ? 'warn' : ''
+  const assumed = c.limitSource === 'assumed'
   const title = [
     `Context at last request: ${c.tokens.toLocaleString()} tokens`,
     c.limit != null
-      ? `${c.limitSource === 'assumed' ? 'Assumed' : 'Calibrated'} limit: ${c.limit.toLocaleString()}`
+      ? assumed
+        ? `~ means the limit is assumed (${c.limit.toLocaleString()}): this model hasn't auto-compacted yet, which is how the real limit is learned.`
+        : `Limit ${c.limit.toLocaleString()}, learned from this model's automatic compactions.`
       : 'Limit unknown',
-    `${c.compactions} compaction${c.compactions === 1 ? '' : 's'}${c.lastCompactedAt ? `, last ${exactTime(c.lastCompactedAt)}` : ''}`,
+    c.compactions
+      ? `↻ ${c.compactions} compaction${c.compactions === 1 ? '' : 's'}${c.lastCompactedAt ? `, last ${exactTime(c.lastCompactedAt)}` : ''}`
+      : 'Never compacted',
   ].join('\n')
   return (
     <span class="ctx" title={title}>
@@ -126,11 +132,12 @@ export function ContextBar({ r }: { r: SessionRow }) {
       </span>
       <span class="num">{compact(c.tokens)}</span>
       {pct != null && (
-        <span class={`num ${c.limitSource === 'assumed' ? 'assumed' : ''}`}>
-          {Math.round(pct)}%{c.limitSource === 'assumed' ? '?' : ''}
+        <span class="num ctx-pct">
+          {assumed ? '~' : ''}
+          {Math.round(pct)}%
         </span>
       )}
-      {c.compactions > 0 && <span class="muted num">×{c.compactions}</span>}
+      {c.compactions > 0 && <span class="muted num ctx-compactions">↻{c.compactions}</span>}
     </span>
   )
 }
@@ -148,6 +155,10 @@ export function SubagentCell({ r }: { r: SessionRow }) {
       {parts.join(' · ')}
     </span>
   )
+}
+
+export function ModelBadge({ model }: { model: string | null }) {
+  return <span class={`model-badge m-${modelFamily(model)}`}>{shortModel(model)}</span>
 }
 
 export function displayLabel(r: SessionRow) {
@@ -231,14 +242,10 @@ const COLUMNS: Column[] = [
   },
   {
     id: 'cost',
-    title: 'Est. cost',
+    title: 'Cost',
     sortKey: 'cost',
     className: 'num',
-    cell: (r) => (
-      <span class={r.cost.source === 'reported' ? '' : 'muted'} title={costTitle(r.cost)}>
-        {costText(r.cost)}
-      </span>
-    ),
+    cell: (r) => <span title={costTitle(r.cost)}>{costText(r.cost)}</span>,
   },
   {
     id: 'size',
@@ -266,14 +273,14 @@ const COLUMNS: Column[] = [
     title: 'Model',
     cell: (r) => {
       const others = r.models.filter((m) => m !== r.model)
-      const differs = r.model && usualModel.value && r.model !== usualModel.value
+      if (!r.model) return <span class="muted">—</span>
       return (
         <span
-          class={differs ? 'model differs' : 'model'}
-          title={[r.model, others.length ? `Also used: ${others.join(', ')}` : ''].filter(Boolean).join('\n')}
+          class="model-cell"
+          title={[r.model, others.length ? `Also used: ${others.map(shortModel).join(', ')}` : ''].filter(Boolean).join('\n')}
         >
-          {shortModel(r.model)}
-          {others.length > 0 && <span class="muted"> +{others.length}</span>}
+          <ModelBadge model={r.model} />
+          {others.length > 0 && <span class="muted small">+{others.length}</span>}
         </span>
       )
     },
@@ -387,11 +394,12 @@ export function SessionTable() {
                 const r = all.get(id)!
                 const sel = selectedId.value === id
                 const on = checked.value.has(id)
+                const moved = movedAt.value.has(id)
                 return (
                   <tr
                     key={id}
                     data-id={id}
-                    class={`row${sel ? ' selected' : ''}${on ? ' checked' : ''}${r.status === 'stale' ? ' dim' : ''}${r.archived ? ' archived' : ''}`}
+                    class={`row${sel ? ' selected' : ''}${on ? ' checked' : ''}${r.status === 'stale' ? ' dim' : ''}${r.archived ? ' archived' : ''}${moved ? ' moved' : ''}`}
                     aria-selected={sel}
                     onClick={(e) => {
                       if (e.shiftKey) {
@@ -448,6 +456,20 @@ export function SessionTable() {
           Hide stale
         </button>
       )}
+      {total > 0 && <Legend />}
     </div>
+  )
+}
+
+/** The table's shorthand, spelled out once. */
+function Legend() {
+  return (
+    <p class="legend">
+      <span><b>$</b> Claude Code's own cost</span>
+      <span><b>~$</b> estimate (Claude Code has no up-to-date figure)</span>
+      <span><b>≥$</b> lower bound (a model has no known price)</span>
+      <span><b>~%</b> context against an assumed limit</span>
+      <span><b>↻</b> compactions</span>
+    </p>
   )
 }

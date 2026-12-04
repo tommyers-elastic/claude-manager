@@ -27,9 +27,24 @@ function applySnapshot(s: Snapshot) {
 export const rowChanged = signal<{ id: string; n: number }>({ id: '', n: 0 })
 let changeCounter = 0
 
+/**
+ * Rows whose status (and so section) just changed, with when. The table
+ * flashes them so the eye can follow a row that jumped to another group.
+ */
+export const movedAt = signal<Map<string, number>>(new Map())
+
 export function upsertRows(list: SessionRow[]) {
   const next = new Map(rows.value)
-  for (const r of list) next.set(r.sessionId, r)
+  const moved = new Map(movedAt.value)
+  const t = Date.now()
+  let changed = false
+  for (const [id, at] of moved) if (t - at > 3000) { moved.delete(id); changed = true }
+  for (const r of list) {
+    const prev = next.get(r.sessionId)
+    if (prev && prev.status !== r.status) { moved.set(r.sessionId, t); changed = true }
+    next.set(r.sessionId, r)
+  }
+  if (changed) movedAt.value = moved
   rows.value = next
   for (const r of list) rowChanged.value = { id: r.sessionId, n: ++changeCounter }
 }
@@ -425,16 +440,6 @@ export const allModels = computed(() => {
   const m = new Map<string, number>()
   for (const r of rows.value.values()) for (const x of new Set([r.model, ...r.models])) if (x) m.set(x, (m.get(x) ?? 0) + 1)
   return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)
-})
-
-/** The model most sessions use: rows on another model get a marker. */
-export const usualModel = computed(() => {
-  const m = new Map<string, number>()
-  for (const r of rows.value.values()) if (r.model) m.set(r.model, (m.get(r.model) ?? 0) + 1)
-  let best: string | null = null
-  let n = 0
-  for (const [k, v] of m) if (v > n) [best, n] = [k, v]
-  return best
 })
 
 export const allDirs = computed(() => {

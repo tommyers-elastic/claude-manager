@@ -34,19 +34,29 @@ effect(() => {
   c.width = c.height = 32
   const g = c.getContext('2d')
   if (!g) return
-  g.fillStyle = '#3a3a3a'
+  // Same mark as the header logo.
+  g.fillStyle = '#c4673f'
   g.beginPath()
-  g.roundRect(2, 2, 28, 28, 6)
+  g.roundRect(0, 0, 32, 32, 8)
   g.fill()
-  g.fillStyle = '#f4f4f4'
-  g.font = 'bold 18px system-ui, sans-serif'
-  g.textAlign = 'center'
-  g.textBaseline = 'middle'
-  g.fillText('C', 16, 17)
+  g.fillStyle = '#fbf3ea'
+  for (const [x, y, w, a] of [[8, 9, 11, 1], [8, 15, 16, 0.75], [8, 21, 13, 0.5]] as const) {
+    g.globalAlpha = a
+    g.beginPath()
+    g.roundRect(x, y, w, 3, 1.5)
+    g.fill()
+  }
+  g.globalAlpha = 1
+  g.beginPath()
+  g.arc(23.5, 10.5, 2.5, 0, Math.PI * 2)
+  g.fill()
   if (n) {
     g.fillStyle = '#e0a000'
+    g.strokeStyle = '#ffffff'
+    g.lineWidth = 2
     g.beginPath()
     g.arc(24, 8, 8, 0, Math.PI * 2)
+    g.stroke()
     g.fill()
     g.fillStyle = '#1a1a1a'
     g.font = 'bold 11px system-ui, sans-serif'

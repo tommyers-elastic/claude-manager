@@ -82,14 +82,22 @@ export function estUsd(n: number | null | undefined, lowerBound = false): string
 export function costTitle(c: Cost): string {
   switch (c.source) {
     case 'reported':
-      return 'Reported by Claude Code when the session last exited. Indicative on subscription plans.'
+      return "$ — Claude Code's own figure, recorded when the session last exited. Indicative on subscription plans."
     case 'estimated':
-      return 'Estimate: tokens × per-model rates learned from Claude Code cost records (or seeded). Indicative on subscription plans.'
+      return '~$ — estimate: Claude Code records a cost when a session exits, and there is none covering this session\'s latest work (it is running, was resumed, or never exited cleanly). Those tokens are priced with rates learned from earlier records. Indicative on subscription plans.'
     case 'partial':
       return `Lower bound: no known rate for ${c.unpricedModels?.join(', ') ?? 'some models'}.`
     default:
       return 'Unknown: no token data or no known rate.'
   }
+}
+
+export type ModelFamily = 'opus' | 'sonnet' | 'haiku' | 'fable' | 'other'
+
+/** claude-opus-5-5 -> opus; drives the badge colour. */
+export function modelFamily(m: string | null): ModelFamily {
+  const f = m ? /^claude-([a-z]+)/.exec(m)?.[1] : null
+  return f === 'opus' || f === 'sonnet' || f === 'haiku' || f === 'fable' ? f : 'other'
 }
 
 /** claude-opus-5-5 -> Opus 5.5 */

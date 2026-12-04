@@ -13,7 +13,7 @@ import {
 import { api } from '../api.ts'
 import { bytes, compact, exactTime, relTime, shortModel, totalTokens } from '../format.ts'
 import { drawerId, meta, now, rowChanged, rows, showToast } from '../store.ts'
-import { ContextBar, CopyIcon, StatusBadge, SubagentCell, displayLabel } from './Table.tsx'
+import { ContextBar, CopyIcon, ModelBadge, StatusBadge, SubagentCell, displayLabel } from './Table.tsx'
 
 function useDetail(id: string | null) {
   const [detail, setDetail] = useState<SessionDetail | null>(null)
@@ -302,7 +302,9 @@ export function Drawer() {
             {relTime(r.lastActivityAt, now.value)} · started {exactTime(r.startedAt) || '—'}
           </dd>
           <dt>Model</dt>
-          <dd>{r.model ? [r.model, ...r.models].map(shortModel).join(', ') : '—'}</dd>
+          <dd class="model-list">
+            {r.model ? [r.model, ...r.models].map((m) => <ModelBadge key={m} model={m} />) : '—'}
+          </dd>
           <dt>Context</dt>
           <dd>
             <ContextBar r={r} />

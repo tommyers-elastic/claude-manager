@@ -362,10 +362,14 @@ export function Header() {
     if (s === 'stale' && !cur.includes(s)) showStale.value = true
   }
 
+  const hasBackground = [...rows.value.values()].some((r) => r.kind === 'background' && r.status !== 'stale')
   return (
     <header class="top">
       <div class="top-row">
-        <h1 class="brand">Claude sessions</h1>
+        <h1 class="brand">
+          <Logo />
+          <span>Claude sessions</span>
+        </h1>
         <ViewSwitch />
         {sessionsView && (
           <nav class="counts" aria-label="Sessions by status">
@@ -396,12 +400,12 @@ export function Header() {
             {compact(m.tokensToday)} tokens today
           </span>
         )}
-        {m && (
+        {m && (m.daemon?.running || hasBackground) && (
           <span
             class={`health ${m.daemon?.running ? 'ok' : 'off'}`}
-            title={m.daemon ? `Background supervisor: ${m.daemon.detail}` : 'Background supervisor: unknown'}
+            title={`Claude Code's background-session daemon (runs claude --bg sessions): ${m.daemon?.detail ?? 'unknown'}`}
           >
-            <span class="dot" aria-hidden="true" /> daemon
+            <span class="dot" aria-hidden="true" /> bg daemon {m.daemon?.running ? 'on' : 'off'}
           </span>
         )}
         <span class={`health ${conn === 'live' ? 'ok' : 'bad'}`} title={`Connection: ${conn}`}>
@@ -510,5 +514,18 @@ export function Header() {
       )}
       {sessionsView && <BulkBar />}
     </header>
+  )
+}
+
+/** App mark: a stack of sessions, the top one flagged. Original artwork. */
+export function Logo() {
+  return (
+    <svg class="logo" width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="var(--brand)" />
+      <rect x="8" y="9" width="11" height="3" rx="1.5" fill="var(--brand-ink)" />
+      <circle cx="23.5" cy="10.5" r="2.5" fill="var(--brand-ink)" />
+      <rect x="8" y="15" width="16" height="3" rx="1.5" fill="var(--brand-ink)" opacity="0.75" />
+      <rect x="8" y="21" width="13" height="3" rx="1.5" fill="var(--brand-ink)" opacity="0.5" />
+    </svg>
   )
 }
