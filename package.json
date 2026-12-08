@@ -20,9 +20,9 @@
   "devDependencies": {
     "@preact/preset-vite": "^2.10.6",
     "@preact/signals": "^2.11.4",
-    "@types/node": "^22.20.7",
-    "preact": "^11.2.0",
-    "typescript": "^5.9.3",
+    "@types/node": "^26.6.11",
+    "preact": "^11.3.0",
+    "typescript": "^7.0.2",
     "vite": "^8.4.1"
   }
 }
