@@ -20,8 +20,8 @@ function splat(a: number, r: number, scale: number, opacity: number, bloom: numb
   )
 }
 
-/** `simple` drops the fine detail (ticks, crosshair, shadow, the faintest blip) for small sizes. */
-export function logoSvg(id: string, simple: boolean, size?: number): string {
+/** `simple` drops the fine detail (ticks, crosshair, shadow, the faintest blip) for small sizes; `tab` also bolds the sweep and splat for 16px. */
+export function logoSvg(id: string, simple: boolean, size?: number, tab = false): string {
   const [ax, ay] = pt(-18, 47)
   const [bx, by] = pt(-104, 47)
   let ticks = ''
@@ -35,7 +35,7 @@ export function logoSvg(id: string, simple: boolean, size?: number): string {
   const rings = (simple ? [24, 47] : [16, 32, 47]).map((r) => `<circle cx="64" cy="64" r="${r}" fill="none" stroke="${INK}" stroke-width="${simple ? 2 : 1.1}" opacity="${simple ? 0.3 : 0.2}"/>`).join('')
   const cross = simple ? '' : `<path d="M64 17V111M17 64H111" stroke="${INK}" stroke-width="1" opacity=".13"/>`
   const blips = simple
-    ? splat(-48, 31, 0.36, 1, 0.9, id) + splat(158, 26, 0.34, 0.4, 0, id)
+    ? splat(-48, 31, tab ? 0.5 : 0.36, 1, 0.9, id) + splat(158, 26, 0.34, 0.4, 0, id)
     : splat(-48, 31, 0.28, 1, 0.95, id) + splat(158, 26, 0.32, 0.34, 0.2, id) + splat(98, 34, 0.25, 0.16, 0, id)
   const dim = size ? ` width="${size}" height="${size}"` : ''
   return (
@@ -52,7 +52,7 @@ export function logoSvg(id: string, simple: boolean, size?: number): string {
     `<circle cx="64" cy="64" r="52.5" fill="#000" opacity=".5"/><circle cx="64" cy="64" r="51" fill="url(#${id}f)"/>` +
     rings + cross + ticks +
     `<path d="M64 64L${n(ax)} ${n(ay)}A47 47 0 0 0 ${n(bx)} ${n(by)}Z" fill="url(#${id}w)"/>` +
-    `<path d="M64 64L${n(ax)} ${n(ay)}" stroke="${INK}" stroke-width="${simple ? 5 : 2.6}" stroke-linecap="round" filter="url(#${id}s)" opacity=".9"/>` +
+    `<path d="M64 64L${n(ax)} ${n(ay)}" stroke="${INK}" stroke-width="${tab ? 7 : simple ? 5 : 2.6}" stroke-linecap="round" filter="url(#${id}s)" opacity=".9"/>` +
     `<path d="M64 64L${n(ax)} ${n(ay)}" stroke="${INK}" stroke-width="${simple ? 3 : 1.2}" stroke-linecap="round"/>` +
     blips +
     `<circle cx="64" cy="64" r="${simple ? 5 : 3.2}" fill="${INK}" opacity=".9"/>` +

@@ -60,7 +60,7 @@ effect(() => {
     const link = document.getElementById('favicon') as HTMLLinkElement | null
     if (link) link.href = c.toDataURL('image/png')
   }
-  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(logoSvg('fv', true, 64))}`
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(logoSvg('fv', true, 64, true))}`
 })
 
 function isTyping(e: KeyboardEvent) {

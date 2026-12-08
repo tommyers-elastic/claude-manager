@@ -1,4 +1,8 @@
-# Claude Manager
+<p align="center">
+<img src="docs/logo.svg" alt="Claude Manager" width="128">
+</p>
+
+<h1 align="center">Claude Manager</h1>
 
 A local dashboard for every Claude Code session on your machine: what's running, what's waiting on you, what it's costing, and how full each context window is. Pick any session back up with one click.
 
