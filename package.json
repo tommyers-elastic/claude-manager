@@ -15,7 +15,7 @@
     "dev:client": "vite --config client/vite.config.ts",
     "build": "vite build --config client/vite.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p client/tsconfig.json --noEmit",
-    "test": "node --disable-warning=ExperimentalWarning --test server/core.test.ts"
+    "test": "node --disable-warning=ExperimentalWarning --test server/core.test.ts server/smoke.test.ts"
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.10.6",
