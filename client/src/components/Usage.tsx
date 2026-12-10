@@ -2,8 +2,8 @@ import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { UsageBucket, UsageReport } from '../../../shared/types.ts'
 import { api } from '../api.ts'
-import { compact, estUsd, shortPath } from '../format.ts'
-import { drawerId, home, rows, selectedId, usageDays } from '../store.ts'
+import { PROVIDER_LABEL, compact, costText, estUsd, shortPath } from '../format.ts'
+import { drawerId, home, providersPresent, rows, selectedId, usageDays } from '../store.ts'
 import { DirPath, ModelName } from './Table.tsx'
 
 const RANGES = [7, 30, 90]
@@ -21,6 +21,7 @@ const dayLabel = (d: string, long = false) =>
 
 const ESTIMATE_NOTE =
   "Estimates: each session's cost (as on its row) spread over its days by usage, priced with rates learned from Claude Code cost records. Indicative on subscription plans."
+const OPENCODE_NOTE = " opencode sessions use opencode's own per-request figures."
 
 function useUsage(days: number) {
   const [report, setReport] = useState<UsageReport | null>(null)
@@ -206,7 +207,9 @@ function DailyChart({ report, metric }: { report: UsageReport; metric: Metric })
   )
 }
 
-function CostCell({ b }: { b: UsageBucket }) {
+/** `exact` for a tool's own recorded cost (opencode): shown as is, not as an estimate. */
+function CostCell({ b, exact }: { b: UsageBucket; exact?: boolean }) {
+  if (exact && b.usd != null) return <span title="opencode's own figure, recorded per request">{costText({ usd: b.usd, source: 'provider' })}</span>
   if (b.usd == null)
     return (
       <span class="muted" title="No known rate for these tokens">
@@ -214,7 +217,13 @@ function CostCell({ b }: { b: UsageBucket }) {
       </span>
     )
   return (
-    <span title={b.unpricedTokens ? `Lower bound: ${b.unpricedTokens.toLocaleString()} tokens have no known rate` : ESTIMATE_NOTE}>
+    <span
+      title={
+        b.unpricedTokens
+          ? `Lower bound: ${b.unpricedTokens.toLocaleString()} tokens have no known rate`
+          : ESTIMATE_NOTE + (providersPresent.value.has('opencode') ? OPENCODE_NOTE : '')
+      }
+    >
       {estUsd(b.usd, b.unpricedTokens > 0)}
     </span>
   )
@@ -275,14 +284,14 @@ function Tables({ report }: { report: UsageReport }) {
             </thead>
             <tbody>
               {report.byModel.slice(0, limit).map((m) => (
-                <tr key={m.model}>
+                <tr key={`${m.provider}:${m.model}`}>
                   <td>
-                    <ModelName model={m.model} />
+                    <ModelName model={m.model} provider={m.provider} />
                   </td>
                   <td class="num">{compact(m.tokens)}</td>
                   <td class="num">{m.requests.toLocaleString()}</td>
                   <td class="num">
-                    <CostCell b={m} />
+                    <CostCell b={m} exact={m.provider !== 'claude'} />
                   </td>
                 </tr>
               ))}
@@ -346,7 +355,7 @@ function Tables({ report }: { report: UsageReport }) {
                     </td>
                     <td class="num">{compact(s.tokens)}</td>
                     <td class="num">
-                      <CostCell b={s} />
+                      <CostCell b={s} exact={row != null && row.provider !== 'claude'} />
                     </td>
                   </tr>
                 )
@@ -399,6 +408,8 @@ export function UsageView() {
 
   const today = report?.byDay.length ? report.byDay[report.byDay.length - 1] : null
   const activeDays = report?.byDay.filter((d) => d.tokens > 0).length ?? 0
+  const opencode = providersPresent.value.has('opencode')
+  const byProvider = report?.byProvider ?? []
 
   return (
     <>
@@ -427,7 +438,7 @@ export function UsageView() {
       {report && t && (
         <>
           <div class="kpis">
-            <div class="kpi" title={ESTIMATE_NOTE}>
+            <div class="kpi" title={ESTIMATE_NOTE + (opencode ? OPENCODE_NOTE : '')}>
               <div class="kpi-label">Estimated cost</div>
               <div class="kpi-value">{estUsd(t.usd, t.unpricedTokens > 0)}</div>
               <div class="kpi-hint">
@@ -452,8 +463,21 @@ export function UsageView() {
               </div>
             </div>
           </div>
+          {byProvider.length > 1 && (
+            <p class="muted small page-note">
+              {byProvider.map((p, i) => (
+                <span key={p.provider}>
+                  {i > 0 && ' · '}
+                  <strong>{PROVIDER_LABEL[p.provider] ?? p.provider}</strong>{' '}
+                  {p.provider === 'claude' ? estUsd(p.usd, p.unpricedTokens > 0) : costText({ usd: p.usd, source: 'provider' })}, {compact(p.tokens)} tokens,{' '}
+                  {p.sessions.toLocaleString()} session{p.sessions === 1 ? '' : 's'}
+                </span>
+              ))}
+            </p>
+          )}
           <p class="faint small page-note">
             Estimates, not billed amounts: each session's cost (as on its row) is spread over its days by usage, priced with rates learned from Claude Code's cost records.
+            {opencode && OPENCODE_NOTE}
             {t.unpricedTokens > 0 &&
               ` ${compact(t.unpricedTokens)} tokens are from models with no known rate and aren't priced, so totals are lower bounds.`}
           </p>

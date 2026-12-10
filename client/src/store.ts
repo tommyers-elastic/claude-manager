@@ -1,7 +1,7 @@
 import { batch, computed, effect, signal } from '@preact/signals'
-import type { DerivedStatus, Meta, ServerEvent, SessionRow, Snapshot } from '../../shared/types.ts'
+import type { DerivedStatus, Meta, ProviderId, ServerEvent, SessionRow, Snapshot } from '../../shared/types.ts'
 import { api } from './api.ts'
-import { STATUS_ORDER, guessHome } from './format.ts'
+import { STATUS_ORDER, guessHome, shortModel } from './format.ts'
 
 // ---------------------------------------------------------------------------
 // Server state
@@ -210,6 +210,7 @@ export const statusFilter = persisted<DerivedStatus[]>('cm.statusFilter', [])
 export const kindFilter = persisted<'' | 'interactive' | 'background'>('cm.kindFilter', '')
 export const modelFilter = persisted<string>('cm.modelFilter', '')
 export const dirFilter = persisted<string>('cm.dirFilter', '')
+export const providerFilter = persisted<'' | ProviderId>('cm.providerFilter', '')
 /** Path of a linked worktree: only sessions that worked in it. */
 export const worktreeFilter = signal<string>('')
 /** Sidebar "Archived": only archived sessions. */
@@ -262,6 +263,7 @@ export const filtered = computed(() => {
   const kf = kindFilter.value
   const mf = modelFilter.value
   const df = dirFilter.value
+  const pf = providerFilter.value
   const wf = worktreeFilter.value
   const ao = archivedOnly.value
   const out: SessionRow[] = []
@@ -272,6 +274,7 @@ export const filtered = computed(() => {
     if (kf && r.kind !== kf && !(kf === 'interactive' && r.kind == null)) continue
     if (mf && r.model !== mf && !r.models.includes(mf)) continue
     if (df && (r.repoName ?? r.cwd) !== df) continue
+    if (pf && r.provider !== pf) continue
     if (!matchesText(r, q)) continue
     out.push(r)
   }
@@ -387,6 +390,7 @@ const userInputsKey = computed(() =>
     kindFilter.value,
     modelFilter.value,
     dirFilter.value,
+    providerFilter.value,
     worktreeFilter.value,
     archivedOnly.value,
     sort.value,
@@ -444,6 +448,19 @@ export const allModels = computed(() => {
   return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)
 })
 
+/** Which tool each model id was seen with (the first row's), for display. */
+export const modelProvider = computed(() => {
+  const m = new Map<string, ProviderId>()
+  for (const r of rows.value.values()) for (const x of [r.model, ...r.models]) if (x && !m.has(x)) m.set(x, r.provider)
+  return m
+})
+
+/** Short model names for menus and chips; the full id where two models would share one. */
+export const modelLabels = computed(() => {
+  const short = allModels.value.map((x) => shortModel(x, modelProvider.value.get(x)))
+  return new Map(allModels.value.map((x, i) => [x, short.indexOf(short[i]) !== short.lastIndexOf(short[i]) ? x : short[i]]))
+})
+
 /** Repositories (or directories) with how many non-stale, non-archived sessions they have, busiest first. */
 export const dirCounts = computed(() => {
   const m = new Map<string, number>()
@@ -456,6 +473,14 @@ export const dirCounts = computed(() => {
 })
 export const allDirs = computed(() => dirCounts.value.map(([k]) => k))
 
+/** Which tools the listed sessions come from. The app is Claude-first: tool UI only appears once there's more than one. */
+export const providersPresent = computed(() => {
+  const s = new Set<ProviderId>()
+  for (const r of rows.value.values()) s.add(r.provider)
+  return s
+})
+export const multiProvider = computed(() => providersPresent.value.size > 1)
+
 /** Clear every list filter (sidebar scope, search, chips). */
 export function clearFilters() {
   batch(() => {
@@ -464,6 +489,7 @@ export function clearFilters() {
     kindFilter.value = ''
     modelFilter.value = ''
     dirFilter.value = ''
+    providerFilter.value = ''
     worktreeFilter.value = ''
     archivedOnly.value = false
     searchResults.value = null

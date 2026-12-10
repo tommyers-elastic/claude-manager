@@ -1,15 +1,20 @@
 // claude-manager: a local dashboard of every Claude Code session on this machine.
 // One process, bound to 127.0.0.1. See docs/spec.md.
 
-import type { AppConfig, LaunchAction } from '../shared/types.ts'
+import type { AppConfig, LaunchAction, ProviderId } from '../shared/types.ts'
 import {
-  APP_DIR, claudeRoots, ensureAppDir, HOST, loadConfig, loadToken, PORT, readRetentionDays, sanitizeConfig, saveConfig,
+  APP_DIR, claudeRoots, ensureAppDir, HOST, loadConfig, loadToken, opencodeDataDir, opencodeModelsFile, PORT, readRetentionDays,
+  sanitizeConfig, saveConfig,
 } from './config.ts'
 import { Db } from './db.ts'
 import * as hooks from './hooks.ts'
-import { Indexer, REDACT_VERSION, UUID_RE } from './indexer.ts'
+import { Indexer, REDACT_VERSION } from './indexer.ts'
 import { launch, openPath } from './launcher.ts'
-import { claudeVersion, daemonStatus, pollAgents, ttyOf } from './live.ts'
+import { daemonStatus, ttyOf } from './live.ts'
+import { isSessionId, type Provider, providers } from './providers/index.ts'
+import { claude } from './providers/claude.ts'
+import { setSessionTree } from './providers/opencode/provider.ts'
+import { ModelLimits, OpencodeReader } from './providers/opencode/reader.ts'
 import { Pricing } from './pricing.ts'
 import { search } from './search.ts'
 import { Store } from './store.ts'
@@ -51,29 +56,51 @@ const indexer = new Indexer(db, roots, {
 indexer.excludeDirs = config.excludeDirs
 indexer.searchToolOutput = config.searchToolOutput
 
+// opencode history, read-only from its own database. Live status comes from its
+// provider's poll, which folds busy child sessions into their parent's row.
+const opencode = new OpencodeReader(opencodeDataDir(), {
+  session: (i) => store.setSession(i),
+  subagent: (i) => store.setSubagent(i),
+  removed: (i) => store.removed(i.sessionId, i.agentId),
+}, new ModelLimits(opencodeModelsFile()))
+setSessionTree((id) => opencode.rootOf(id))
+
 // ---- live polling: only while a tab is open (or right after a hook event)
 
 let pollTimer: NodeJS.Timeout | null = null
-let polling = false
-let pollError: string | null = null
+const pollErrors = new Map<string, string>() // provider -> last error, logged once
+const inFlight = new Map<ProviderId, Promise<void>>()
 let lastPoll = 0
 let hookPollTimer: NodeJS.Timeout | null = null
 
-async function poll() {
-  if (polling) return
-  polling = true
-  try {
-    // The CLI reads one config root; with several, ask each.
-    const live = roots.length > 1 ? (await Promise.all(roots.map((r) => pollAgents(r)))).flat() : await pollAgents()
-    store.setLive(live)
-    if (pollError) { pollError = null; console.log('[poll] recovered') }
-  } catch (e: any) {
-    if (pollError !== e.message) console.error('[poll]', (pollError = e.message))
-  } finally {
-    polling = false
-    lastPoll = Date.now()
-    store.flush()
-  }
+/** One provider's poll; a caller arriving while one is running waits for that one. */
+function pollOne(p: Provider): Promise<void> {
+  const running = inFlight.get(p.id)
+  if (running) return running
+  const run = (async () => {
+    try {
+      store.setLive(p.id, await p.poll(roots))
+      if (pollErrors.delete(p.id)) console.log(`[poll ${p.id}] recovered`)
+    } catch (e: any) {
+      if (pollErrors.get(p.id) !== e.message) console.error(`[poll ${p.id}]`, e.message)
+      pollErrors.set(p.id, e.message)
+    } finally {
+      inFlight.delete(p.id)
+      store.flush()
+    }
+  })()
+  inFlight.set(p.id, run)
+  return run
+}
+
+/**
+ * Each provider separately, with its own in-flight flag: one tool failing keeps
+ * its last state, and one being slow holds up neither the others nor callers
+ * that only need another provider (`only`).
+ */
+async function poll(only?: ProviderId) {
+  await Promise.all(providers.filter((p) => !only || p.id === only).map(pollOne))
+  if (!only) lastPoll = Date.now()
 }
 
 function schedulePoll(delay = config.pollMs) {
@@ -107,7 +134,8 @@ function applyMeta(id: string, patch: Record<string, unknown>) {
   const next = {
     session_id: id,
     pinned: typeof patch.pinned === 'boolean' ? (patch.pinned ? 1 : 0) : cur.pinned,
-    archived: typeof patch.archived === 'boolean' ? (patch.archived ? 1 : 0) : cur.archived,
+    // Only an explicit choice is stored; otherwise the current value (possibly unset) is kept.
+    archived: typeof patch.archived === 'boolean' ? (patch.archived ? 1 : -1) : cur.archived,
     label: 'userLabel' in patch ? (str(patch.userLabel, 200) ?? null) : cur.label,
     notes: 'notes' in patch ? (str(patch.notes, 20_000) ?? null) : cur.notes,
   }
@@ -138,7 +166,7 @@ const server = createServer({ host: HOST, port: PORT, token, hookToken, dev }, {
   },
   bulkMeta: (body) => {
     const ids = body.sessionIds
-    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((x) => typeof x === 'string' && UUID_RE.test(x))) return null
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every(isSessionId)) return null
     const patch: Record<string, unknown> = {}
     if (typeof body.archived === 'boolean') patch.archived = body.archived
     if (typeof body.pinned === 'boolean') patch.pinned = body.pinned
@@ -156,7 +184,9 @@ const server = createServer({ host: HOST, port: PORT, token, hookToken, dev }, {
   prState: (u) => prStates.state(u),
   exportRow: (id) => store.row(id) ?? null,
   launch: async (id, action: LaunchAction) => {
-    await poll() // decide on the freshest live state
+    const known = store.row(id)
+    if (!known) return null
+    await poll(known.provider) // decide on the freshest live state of this row's tool only
     const row = store.row(id)
     if (!row) return null
     return launch(row, action, config, roots)
@@ -229,12 +259,15 @@ server.listen(PORT, HOST, async () => {
     execFile('open', [url], () => {})
   }
 
-  claudeVersion().then((v) => { store.meta.claudeVersion = v; store.emitMeta() })
+  claude.version().then((v) => { store.meta.claudeVersion = v; store.emitMeta() })
   void checkDaemon()
   daemonTimer = setInterval(() => { if (store.clientCount > 0) void checkDaemon() }, 60_000)
 
   const t0 = Date.now()
+  // opencode's history first: its live entries are dropped for sessions the reader hasn't seen. Never throws.
+  await opencode.start()
   await poll()
+  // Before `ready`, so the first load raises no alerts.
   await indexer.start()
   // Linked worktrees, for the worktree chip on session rows.
   const refreshWorktrees = () => worktrees.linked().then((l) => store.setWorktrees(l)).catch((e) => console.error('[worktrees]', e))
@@ -254,6 +287,7 @@ server.listen(PORT, HOST, async () => {
 
 function shutdown() {
   indexer.stop()
+  opencode.stop()
   if (daemonTimer) clearInterval(daemonTimer)
   server.close()
   try { db.close() } catch {}

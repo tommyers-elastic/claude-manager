@@ -53,7 +53,7 @@ export function search(db: Db, rows: Map<string, SessionRow> | SessionRow[], q: 
   // Filters only: list matching sessions without touching FTS.
   if (!fts) {
     const hits = [...byId.values()].filter(matchesFilters).slice(0, limit).map((r) => ({
-      sessionId: r.sessionId, label: r.userLabel ?? r.label, cwd: r.cwd, hits: 0,
+      sessionId: r.sessionId, provider: r.provider, label: r.userLabel ?? r.label, cwd: r.cwd, hits: 0,
       best: { role: 'session', at: r.lastActivityAt, snippet: (r.summary ?? r.firstPrompt ?? '').replace(/<\/?mark>/gi, ''), uuid: null },
     }))
     return { hits }
@@ -92,6 +92,7 @@ export function search(db: Db, rows: Map<string, SessionRow> | SessionRow[], q: 
       const live = row!.liveStatus ? -5 : 0
       hits.push({
         sessionId: sid,
+        provider: row!.provider,
         label: row!.userLabel ?? row!.label,
         cwd: row!.cwd,
         hits: g.hits,

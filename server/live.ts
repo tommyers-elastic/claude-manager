@@ -2,21 +2,11 @@
 // execFile (no shell) and fixed arguments only.
 
 import { execFile } from 'node:child_process'
-import type { BgState, DaemonHealth, LiveStatus } from '../shared/types.ts'
-import { UUID_RE } from './indexer.ts'
+import type { DaemonHealth } from '../shared/types.ts'
+import { UUID_RE } from './providers/ids.ts'
+import type { LiveEntry } from './providers/types.ts'
 
-export interface LiveEntry {
-  sessionId: string
-  pid: number | null
-  cwd: string | null
-  kind: 'interactive' | 'background' | null
-  startedAt: string | null
-  name: string | null
-  status: LiveStatus | null
-  waitingFor: string | null
-  bgId: string | null
-  bgState: BgState | null
-}
+export type { LiveEntry }
 
 function run(cmd: string, args: string[], timeoutMs = 15_000, root?: string): Promise<{ stdout: string; stderr: string; code: number }> {
   const env = root ? { ...process.env, CLAUDE_CONFIG_DIR: root } : process.env
@@ -41,6 +31,7 @@ export function parseAgents(json: string): LiveEntry[] {
     if (!sessionId) continue
     out.push({
       sessionId,
+      provider: 'claude',
       pid: Number.isInteger(a.pid) && a.pid > 0 ? a.pid : null,
       cwd: typeof a.cwd === 'string' ? a.cwd : null,
       kind: a.kind === 'interactive' || a.kind === 'background' ? a.kind : null,

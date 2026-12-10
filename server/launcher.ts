@@ -1,17 +1,22 @@
 // Opens terminals for resume / fork / attach, and focuses existing ones.
 //
 // Safety: the client only ever sends a session id and an action. Directory and
-// command are resolved here from indexed data, every value is validated and
-// shell-quoted, and AppleScript receives the command as argv (never spliced
-// into script source). A live session is never plainly resumed: two writers
-// on one transcript lose messages.
+// command are resolved here from indexed data (the command by the row's
+// provider, see providers/), every value is validated and shell-quoted, and
+// AppleScript receives the command as argv (never spliced into script
+// source). A live session is never plainly resumed: two writers on one
+// transcript lose messages. The exception is a tool whose windows are clients
+// of one writer process (Provider.multiClient, opencode's background service).
 
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import type { AppConfig, LaunchAction, LaunchResult, SessionRow } from '../shared/types.ts'
-import { UUID_RE } from './indexer.ts'
-import { pidAlive, pollAgents, ttyOf } from './live.ts'
-import { shellQuote } from './store.ts'
+import { pidAlive, ttyOf } from './live.ts'
+import { type Provider, providerFor, providerOf } from './providers/index.ts'
+import type { LiveEntry } from './providers/types.ts'
+import { SAFE_PATH } from './shell.ts'
+
+export { SAFE_PATH }
 
 const ITERM_OPEN = `
 on run argv
@@ -72,6 +77,8 @@ on run argv
   return "notfound"
 end run`
 
+const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
 function exec(cmd: string, args: string[]): Promise<{ ok: boolean; out: string }> {
   return new Promise((resolve) => {
     execFile(cmd, args, { timeout: 5000 }, (err, stdout) => resolve({ ok: !err, out: String(stdout ?? '') }))
@@ -125,58 +132,63 @@ function osascript(script: string, args: string[]): Promise<{ ok: boolean; out: 
   })
 }
 
-// No control characters at all: the command is typed into a terminal, where
-// the line editor acts on them even inside quotes (^U kills the line, ^O
-// accepts it, Tab completes).
-export const SAFE_PATH = /^\/[^\x00-\x1f\x7f]*$/
-
-/** Sessions under a non-default config root need CLAUDE_CONFIG_DIR to be found. */
-function envPrefix(row: SessionRow, defaultRoot: string): string | null {
-  if (!row.configRoot || row.configRoot === defaultRoot) return ''
-  return SAFE_PATH.test(row.configRoot) ? `CLAUDE_CONFIG_DIR=${shellQuote(row.configRoot)} ` : null
-}
-
+/**
+ * The command to type into a terminal, or null when it can't be built safely.
+ * The id goes into it unquoted, so it must be a well-formed id of the row's own
+ * provider before that provider is asked.
+ */
 export function buildCommand(row: SessionRow, action: LaunchAction, defaultRoot: string): string | null {
-  if (!UUID_RE.test(row.sessionId)) return null
-  const env = envPrefix(row, defaultRoot)
-  if (env === null) return null
-  if (action === 'attach') {
-    if (!row.bgId || !/^[\w-]{1,128}$/.test(row.bgId)) return null
-    return `${env}claude attach ${row.bgId}`
-  }
-  if (action === 'focus') return null
-  if (!row.cwd || !SAFE_PATH.test(row.cwd)) return null
-  const fork = action === 'fork' ? ' --fork-session' : ''
-  return `cd ${shellQuote(row.cwd)} && ${env}claude --resume ${row.sessionId}${fork}`
+  const p = providerOf(row.sessionId) === row.provider ? providerFor(row.provider) : null
+  return p ? p.command(row, action, defaultRoot) : null
 }
 
 /**
- * Could another process still be writing this transcript? The CLI registers
- * every running session (pid file, listed by `claude agents`), so that list is
- * the evidence: a live pid, a background session still working, or an entry
- * the CLI reports as active. Any doubt counts as yes. File timestamps aren't
+ * Could another process still be writing this transcript? The tool registers
+ * every running session (Claude: pid file, listed by `claude agents`), so its
+ * live list is the evidence: a live pid, a background session still working,
+ * or an entry the tool reports as active. Any doubt counts as yes. File timestamps aren't
  * used: a session that has exited can't write, however recently it did.
  */
-async function stillLive(row: SessionRow, roots: string[]): Promise<string | null> {
+async function stillLive(row: SessionRow, provider: Provider, roots: string[]): Promise<string | null> {
   if (row.pid && pidAlive(row.pid)) return `it is running (pid ${row.pid})`
   if (row.bgState === 'working' || row.bgState === 'blocked') return 'it is a background session that is still running'
   try {
-    for (const root of roots) {
-      const live = await pollAgents(roots.length > 1 ? root : undefined)
-      const e = live.find((x) => x.sessionId === row.sessionId)
-      if (!e) continue
-      if (e.pid && pidAlive(e.pid)) return `it is running (pid ${e.pid})`
-      if (e.status !== null || e.bgState === 'working' || e.bgState === 'blocked') return 'Claude Code reports it as active'
-    }
+    const why = liveReason(await provider.poll(roots), row.sessionId, provider.name)
+    if (why) return why
   } catch {
     if (row.liveStatus !== null) return 'it was last seen live and that can\'t be re-checked'
   }
   return null
 }
 
+/**
+ * Why the live entries say this session is running, or null. Several config
+ * roots can each list the same id (one stale, one live), so every match is
+ * checked: any live one counts.
+ */
+export function liveReason(entries: LiveEntry[], sessionId: string, name: string, alive = pidAlive): string | null {
+  for (const e of entries) {
+    if (e.sessionId !== sessionId) continue
+    if (e.pid && alive(e.pid)) return `it is running (pid ${e.pid})`
+    if (e.status !== null || e.bgState === 'working' || e.bgState === 'blocked') return `${name} reports it as active`
+  }
+  return null
+}
+
 export async function launch(row: SessionRow, action: LaunchAction, config: AppConfig, roots: string[]): Promise<LaunchResult> {
+  const provider = providerFor(row.provider)
+  if (!provider) return { provider: row.provider, ok: false, message: 'Sessions of this kind can\'t be opened yet.', command: '' }
+  if (!provider.actions.has(action)) {
+    const command = buildCommand(row, 'resume', roots[0]) ?? provider.displayCommand({ ...row, cwd: null })
+    return { provider: row.provider, ok: false, message: `${upperFirst(action)} isn't available for ${provider.name} sessions.`, command }
+  }
+  return { provider: row.provider, ...(await launchWith(provider, row, action, config, roots)) }
+}
+
+async function launchWith(provider: Provider, row: SessionRow, action: LaunchAction, config: AppConfig, roots: string[]): Promise<Omit<LaunchResult, 'provider'>> {
   const defaultRoot = roots[0]
-  const command = buildCommand(row, action, defaultRoot) ?? buildCommand(row, 'resume', defaultRoot) ?? `claude --resume ${row.sessionId}`
+  // Last resort, for copying only: without the cd, since the path failed its check.
+  const command = buildCommand(row, action, defaultRoot) ?? buildCommand(row, 'resume', defaultRoot) ?? provider.displayCommand({ ...row, cwd: null })
   const mode = row.permissionMode === 'bypassPermissions' ? ' Note: bypass-permissions mode is not restored on resume.' : ''
 
   if (action === 'focus') {
@@ -206,7 +218,8 @@ export async function launch(row: SessionRow, action: LaunchAction, config: AppC
     if (!row.cwd || !SAFE_PATH.test(row.cwd)) return { ok: false, message: 'Unknown or unsafe working directory.', command }
     if (!fs.existsSync(row.cwd)) return { ok: false, message: `Directory no longer exists: ${row.cwd}`, command }
     if (!buildCommand(row, action, defaultRoot)) return { ok: false, message: 'Unsafe characters in the path: copy the command instead.', command }
-    const why = action === 'resume' ? await stillLive(row, roots) : null
+    // A tool whose windows share one writer can open a live session again: it's another client, not another writer.
+    const why = action === 'resume' && !provider.multiClient ? await stillLive(row, provider, roots) : null
     if (why) {
       return { ok: false, message: `Not resuming: ${why}. Two processes writing one transcript lose messages, so focus it or fork instead.`, command }
     }
@@ -220,7 +233,8 @@ export async function launch(row: SessionRow, action: LaunchAction, config: AppC
     return { ok: false, message: `Couldn't open ${config.terminal === 'iterm' ? 'iTerm2' : 'Terminal'}: ${r.out}.${perm}`, command }
   }
   const verb = action === 'fork' ? 'Forked into' : action === 'attach' ? 'Attached in' : 'Resumed in'
-  return { ok: true, message: `${verb} a new ${config.terminal === 'iterm' ? 'iTerm2' : 'Terminal'} window.${mode}`, command }
+  const shared = provider.multiClient && row.liveStatus ? ` It's also open elsewhere; ${provider.name} windows share the session.` : ''
+  return { ok: true, message: `${verb} a new ${config.terminal === 'iterm' ? 'iTerm2' : 'Terminal'} window.${shared}${mode}`, command }
 }
 
 /** Open a directory in Finder, or reveal the transcript file. Paths come from the index only. */

@@ -1,7 +1,7 @@
 import type { JSX } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
-import type { Cost, SessionRow } from '../../../shared/types.ts'
-import { isBackground, isLiveInteractive, primaryLabel, primaryLaunch, runLaunch, safeHttpUrl, setMeta } from '../actions.ts'
+import type { Cost, ProviderId, SessionRow } from '../../../shared/types.ts'
+import { blocksResume, caps, isBackground, isLiveInteractive, primaryLabel, primaryLaunch, runLaunch, safeHttpUrl, setMeta } from '../actions.ts'
 import {
   STATUS_LABEL,
   bytes,
@@ -10,6 +10,7 @@ import {
   duration,
   exactTime,
   modelFamily,
+  modelTitle,
   plainLine,
   relTime,
   shortModel,
@@ -145,7 +146,9 @@ export function ContextBar({ r, wide }: { r: SessionRow; wide?: boolean }) {
         ? `Limit ${c.limit.toLocaleString()}: this session ran the 1M-context variant.`
         : c.limitSource === 'window'
           ? `Compacts at about ${c.limit.toLocaleString()}: Claude Code's auto-compact window for this model, less its 33k buffer.`
-          : `Limit ${c.limit.toLocaleString()}, learned from this model's automatic compactions.`
+          : c.limitSource === 'model'
+            ? `Limit ${c.limit.toLocaleString()}: the model's input limit in opencode's model list.`
+            : `Limit ${c.limit.toLocaleString()}, learned from this model's automatic compactions.`
       : "Limit unknown: it's learned once this model auto-compacts.",
     c.compactions
       ? `Compacted ${c.compactions} time${c.compactions === 1 ? '' : 's'}${c.lastCompactedAt ? `, last ${exactTime(c.lastCompactedAt)}` : ''}`
@@ -184,11 +187,21 @@ export function SubagentCell({ r }: { r: SessionRow }) {
   )
 }
 
-export function ModelName({ model }: { model: string | null }) {
+export function ModelName({ model, provider }: { model: string | null; provider?: ProviderId }) {
   if (!model) return <span class="faint">—</span>
   return (
-    <span class={`model m-${modelFamily(model)}`} title={model}>
-      {shortModel(model)}
+    <span class={`model m-${modelFamily(model, provider)}`} title={modelTitle(model, provider)}>
+      {shortModel(model, provider)}
+    </span>
+  )
+}
+
+/** Marks sessions from a tool other than Claude Code (the default, so unmarked). */
+export function ProviderBadge({ r }: { r: SessionRow }) {
+  if (r.provider === 'claude') return null
+  return (
+    <span class="tag provider" title={`An ${r.provider} session. Fork, Focus, transcript view and full-text search are Claude Code only.`}>
+      {r.provider}
     </span>
   )
 }
@@ -262,6 +275,12 @@ export function TitleMeta({ r, noRepo }: { r: SessionRow; noRepo?: boolean }) {
 
 function RowActions({ r }: { r: SessionRow }) {
   const live = isLiveInteractive(r)
+  const c = caps(r)
+  const title = blocksResume(r)
+    ? 'Focus its terminal or fork it'
+    : live
+      ? `Open another window on it: ${c.name} windows share the session (r)`
+      : 'Resume in a new terminal (r)'
   return (
     <span class="row-actions">
       <button
@@ -271,11 +290,11 @@ function RowActions({ r }: { r: SessionRow }) {
           e.stopPropagation()
           primaryLaunch(r)
         }}
-        title={live ? 'Focus its terminal or fork it' : 'Resume in a new terminal (r)'}
+        title={title}
       >
         {primaryLabel(r)}
       </button>
-      {(live || isBackground(r)) && (
+      {(live || isBackground(r)) && c.fork && (
         <button
           class="btn small"
           tabIndex={-1}
@@ -317,6 +336,7 @@ function TitleCell({ r }: { r: SessionRow }) {
               coordinator
             </span>
           )}
+          <ProviderBadge r={r} />
           <TitleMeta r={r} noRepo={groupBy.value === 'repo' && !sort.value} />
         </div>
         {sub && <div class={`sub-line${sub.waiting ? ' waiting' : ''}`}>{sub.text}</div>}
@@ -333,8 +353,8 @@ const COLUMNS: Column[] = [
     cell: (r) => {
       const others = r.models.filter((m) => m !== r.model)
       return (
-        <span title={[r.model, others.length ? `Also used: ${others.map(shortModel).join(', ')}` : ''].filter(Boolean).join('\n')}>
-          <ModelName model={r.model} />
+        <span title={[r.model && modelTitle(r.model, r.provider), others.length ? `Also used: ${others.map((m) => shortModel(m, r.provider)).join(', ')}` : ''].filter(Boolean).join('\n')}>
+          <ModelName model={r.model} provider={r.provider} />
           {others.length > 0 && <span class="faint"> +{others.length}</span>}
         </span>
       )

@@ -1,6 +1,6 @@
 import type { JSX } from 'preact'
-import { exactTime, relTime } from '../format.ts'
-import { drawerId, now, rows, searchError, searchResults, searching, selectedId } from '../store.ts'
+import { exactTime, hasFullTextTerm, relTime } from '../format.ts'
+import { drawerId, filterText, now, providersPresent, rows, searchError, searchResults, searching, selectedId } from '../store.ts'
 
 /**
  * The server marks matches with <mark>…</mark>. Render only those as elements;
@@ -31,6 +31,11 @@ export function SearchResults() {
         <span class="muted small">
           {searching.value ? 'Searching…' : `${hits.length} session${hits.length === 1 ? '' : 's'}`}
         </span>
+        {providersPresent.value.has('opencode') && hasFullTextTerm(filterText.value) && (
+          <span class="faint small" title="Transcript text is searched for Claude Code only. opencode sessions still match the filter box on title, summary, first prompt, directory, branch and id.">
+            Claude Code sessions only
+          </span>
+        )}
         <span class="spacer" />
         <button class="link-btn" onClick={() => (searchResults.value = null)}>
           Close

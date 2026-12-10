@@ -13,6 +13,7 @@ import { parseQuery } from './search.ts'
 import { findWindows, settingsWindow } from './window.ts'
 import { hasOneMillion, limitKey, shellQuote, trendOf } from './store.ts'
 import { redact } from './indexer.ts'
+import { hasFullTextTerm, modelFamily, modelTitle, shortModel, splitModel } from '../client/src/format.ts'
 
 const asst = (id: string, at: string, usage: Record<string, unknown>, content: unknown[] = [{ type: 'text', text: 'hi' }]) => ({
   type: 'assistant', timestamp: at, message: { id, model: 'claude-opus-5-5', usage, content },
@@ -195,6 +196,54 @@ test('paths with control characters are refused for terminal commands', async ()
   assert.ok(!SAFE_PATH.test('relative/path'))
 })
 
+test('session ids are strict per provider: they reach terminal commands unquoted', async () => {
+  const { isSessionId, providerOf } = await import('./providers/ids.ts')
+  const { buildCommand } = await import('./launcher.ts')
+  const uuid = '0f8b3c2a-1d4e-4f6a-9b7c-2e1d0a9f8b7c'
+  const ses = 'ses_2b67e6e11ffeMGAKLpygqkKo5t'
+  assert.equal(providerOf(uuid), 'claude')
+  assert.equal(providerOf(ses), 'opencode')
+  for (const bad of [
+    uuid.toUpperCase(), `${uuid}\n`, ` ${uuid}`, `${uuid};rm -rf ~`, uuid.slice(0, 35), '-'.repeat(36),
+    'ses_', 'ses_short', `${ses}'`, `${ses} x`, `${ses}\n`, `ses_${'a'.repeat(65)}`, 'ses_ab-cd_efgh', 'SES_abcdefgh', '../ses_abcdefgh',
+    '', null, undefined, 42, { toString: () => uuid },
+  ]) {
+    assert.equal(providerOf(bad), null, JSON.stringify(String(bad)))
+    assert.equal(isSessionId(bad), false)
+  }
+  // A row whose id doesn't belong to its own provider gets no command at all.
+  const row = (sessionId: string, provider: 'claude' | 'opencode') => ({ sessionId, provider, cwd: '/tmp', configRoot: '/r' } as any)
+  assert.equal(buildCommand(row(uuid, 'claude'), 'resume', '/r'), `cd '/tmp' && claude --resume ${uuid}`)
+  assert.equal(buildCommand(row(ses, 'claude'), 'resume', '/r'), null)
+  assert.equal(buildCommand(row(uuid, 'opencode'), 'resume', '/r'), null)
+  // The opencode binary is plain `opencode` or its install path, depending on this machine's PATH.
+  assert.match(buildCommand(row(ses, 'opencode'), 'resume', '/r') ?? '', new RegExp(`^cd '/tmp' && (opencode|'/[^']+/opencode') -s ${ses}$`))
+  for (const a of ['fork', 'focus', 'attach'] as const) assert.equal(buildCommand(row(ses, 'opencode'), a, '/r'), null)
+})
+
+test('hook events need a real UUID session id', async () => {
+  const { parseHookEvent } = await import('./hooks.ts')
+  const ok = parseHookEvent({ session_id: '0f8b3c2a-1d4e-4f6a-9b7c-2e1d0a9f8b7c', hook_event_name: 'Stop' })
+  assert.equal(ok?.event, 'Stop')
+  for (const sid of ['-'.repeat(36), 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa-', 'ses_2b67e6e11ffeMGAKLpygqkKo5t']) {
+    assert.equal(parseHookEvent({ session_id: sid, hook_event_name: 'Stop' }), null, sid)
+  }
+})
+
+test('a live entry in any config root blocks a plain resume, even after a stale one', async () => {
+  const { liveReason } = await import('./launcher.ts')
+  const id = '0f8b3c2a-1d4e-4f6a-9b7c-2e1d0a9f8b7c'
+  const e = (pid: number | null, status: 'busy' | null) => ({
+    sessionId: id, provider: 'claude' as const, pid, cwd: null, kind: null, startedAt: null, name: null, status,
+    waitingFor: null, bgId: null, bgState: null,
+  })
+  const alive = (pid: number) => pid === 2
+  assert.equal(liveReason([e(1, null), e(2, null)], id, 'Claude Code', alive), 'it is running (pid 2)')
+  assert.equal(liveReason([e(1, null), e(null, 'busy')], id, 'Claude Code', alive), 'Claude Code reports it as active')
+  assert.equal(liveReason([e(1, null)], id, 'Claude Code', alive), null)
+  assert.equal(liveReason([e(2, null)], 'other', 'Claude Code', alive), null)
+})
+
 test('PR links that are not https are dropped (they become hrefs in the UI)', () => {
   const acc = newSessionAcc('s')
   applyEntry(acc, { type: 'pr-link', prNumber: 1, prUrl: 'javascript:alert(1)', prRepository: 'x/y' })
@@ -296,4 +345,38 @@ test('auto-compact windows are found by shape, not by flag name', () => {
   assert.equal(settingsWindow({ autoCompactWindow: 250000 }, 'claude-a'), 250000)
   assert.equal(settingsWindow({ modelSettings: { 'claude-a': { autoCompactWindow: 300000 } }, autoCompactWindow: 250000 }, 'claude-a'), 300000)
   assert.equal(settingsWindow({ autoCompactWindow: 'auto' }, 'claude-a'), null)
+})
+
+test('model display: Claude ids whole, opencode ids split into provider and last segment', () => {
+  const claude = (m: string) => [shortModel(m), modelFamily(m), modelTitle(m)]
+  assert.deepEqual(claude('claude-opus-5-5'), ['Opus 5.5', 'opus', 'claude-opus-5-5'])
+  assert.deepEqual(claude('claude-sonnet-4-5[1m]'), ['Sonnet 4.5 1M', 'sonnet', 'claude-sonnet-4-5[1m]'])
+  assert.deepEqual(claude('claude-opus-4-5@20251101'), ['Opus 4.5', 'opus', 'claude-opus-4-5@20251101'])
+  // A trailing date is not a minor version.
+  assert.equal(shortModel('claude-sonnet-4-20250514'), 'Sonnet 4')
+  assert.equal(shortModel('claude-haiku-4-5-20251001'), 'Haiku 4.5')
+  // Bedrock and Vertex forms on a Claude row are shown whole, never split on '/'.
+  assert.deepEqual(claude('us.anthropic.claude-opus-4-5-v1:0'), ['us.anthropic.claude-opus-4-5-v1:0', 'other', 'us.anthropic.claude-opus-4-5-v1:0'])
+  const arn = 'arn:aws:bedrock:us-east-1:123:application-inference-profile/abc'
+  assert.deepEqual(claude(arn), [arn, 'other', arn])
+  const vertex = 'projects/p/locations/us-east5/publishers/anthropic/models/claude-opus-4-5'
+  assert.deepEqual(splitModel(vertex, 'claude'), { provider: null, id: vertex })
+  assert.equal(shortModel(vertex, 'claude'), vertex)
+  assert.equal(shortModel('a/b/c'), 'a/b/c')
+  assert.equal(shortModel(''), '—')
+  assert.equal(shortModel(null), '—')
+
+  const oc = (m: string) => [shortModel(m, 'opencode'), modelFamily(m, 'opencode'), modelTitle(m, 'opencode')]
+  assert.deepEqual(oc('opencode/big-pickle'), ['big-pickle', 'other', 'opencode/big-pickle\nProvider: opencode'])
+  assert.deepEqual(oc('openai/gpt-5.2-codex'), ['gpt-5.2-codex', 'other', 'openai/gpt-5.2-codex\nProvider: openai'])
+  assert.deepEqual(oc('anthropic/claude-opus-4-5'), ['Opus 4.5', 'opus', 'anthropic/claude-opus-4-5\nProvider: anthropic'])
+  assert.deepEqual(oc('openrouter/anthropic/claude-sonnet-4.5'), ['Sonnet 4.5', 'sonnet', 'openrouter/anthropic/claude-sonnet-4.5\nProvider: openrouter'])
+  assert.deepEqual(splitModel('a/b/c', 'opencode'), { provider: 'a', id: 'c' })
+  assert.deepEqual(splitModel('big-pickle', 'opencode'), { provider: null, id: 'big-pickle' })
+  assert.equal(shortModel('', 'opencode'), '—')
+})
+
+test('hasFullTextTerm agrees with the server query parser', () => {
+  for (const q of ['hello', 'dir:kibana', 'dir:kibana branch:main', 'dir:x hello', '"exact phrase"', '""', 'file:a.ts', 'foo:bar', 'model:opus role:user', '  '])
+    assert.equal(hasFullTextTerm(q), parseQuery(q).fts !== '', q)
 })

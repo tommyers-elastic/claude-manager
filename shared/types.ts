@@ -1,6 +1,9 @@
 // Contract between the server and the browser. Plain data only: everything here
 // is JSON-serialisable and travels over /api and the SSE stream.
 
+/** The coding agent a session belongs to. Its id shape says which (server/providers/ids.ts). */
+export type ProviderId = 'claude' | 'opencode'
+
 export type LiveStatus = 'busy' | 'waiting' | 'idle'
 export type BgState = 'working' | 'blocked' | 'done' | 'failed' | 'stopped'
 
@@ -28,6 +31,7 @@ export type CostSource =
   | 'reported' // Claude Code's own cost-state, written at session exit, still current
   | 'estimated' // tokens x rates (learned from cost-state history, or seeded)
   | 'partial' // some models had no known rate: total is a lower bound
+  | 'provider' // the session's own tool recorded it per request (opencode), subagents included: authoritative
   | 'unknown'
 
 export interface Cost {
@@ -73,7 +77,8 @@ export interface Context {
   tokens: number | null
   /** Effective limit used for pct, and where it came from. */
   limit: number | null
-  limitSource: 'calibrated' | 'window' | 'reported' | null
+  /** 'model': the tool's own model list (opencode's models.dev cache), the input limit it compacts against. */
+  limitSource: 'calibrated' | 'window' | 'reported' | 'model' | null
   pct: number | null
   /** The model whose limit this is: the one in use at the latest request. */
   model: string | null
@@ -104,6 +109,7 @@ export interface PrState {
 /** A row in the list. Kept small: the drawer fetches SessionDetail on demand. */
 export interface SessionRow {
   sessionId: string
+  provider: ProviderId
   configRoot: string
   projectDir: string
   transcriptPath: string
@@ -248,6 +254,7 @@ export type ServerEvent =
 
 export interface SearchHit {
   sessionId: string
+  provider: ProviderId
   label: string
   cwd: string | null
   hits: number
@@ -257,6 +264,7 @@ export interface SearchHit {
 export type LaunchAction = 'resume' | 'fork' | 'attach' | 'focus'
 
 export interface LaunchResult {
+  provider: ProviderId
   ok: boolean
   /** What happened, or why not. Shown to the user verbatim. */
   message: string
@@ -289,11 +297,13 @@ export interface UsageReport {
   /** Every day in the range, oldest first, zero-filled. */
   byDay: (UsageBucket & { day: string })[]
   /** Sorted by tokens, descending. */
-  byModel: (UsageBucket & { model: string })[]
+  byModel: (UsageBucket & { model: string; provider: ProviderId })[]
   /** Grouped by working directory, sorted by usd then tokens, descending. */
   byProject: (UsageBucket & { cwd: string | null; sessions: number })[]
   /** Top sessions in the range by estimated cost (tokens when unpriced). */
   heaviest: (UsageBucket & { sessionId: string; label: string; cwd: string | null })[]
+  /** One entry per tool with usage in the range, sorted by tokens, descending. */
+  byProvider: (UsageBucket & { provider: ProviderId; sessions: number })[]
   /** Claude Code deletes transcripts after its retention period; nothing before this is counted. */
   oldestTranscriptAt: string | null
 }

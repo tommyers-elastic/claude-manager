@@ -1,14 +1,14 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { PeekMessage, PrState, SessionDetail, SessionRow, WorktreeStatus } from '../../../shared/types.ts'
-import { copyWithToast, safeHttpUrl, isBackground, isLiveInteractive, primaryLabel, primaryLaunch, runLaunch, setMeta } from '../actions.ts'
+import { blocksResume, caps, copyWithToast, safeHttpUrl, isBackground, isLiveInteractive, primaryLabel, primaryLaunch, resumeCommand, runLaunch, setMeta } from '../actions.ts'
 import { api } from '../api.ts'
-import { compact, exactTime, relTime, shortModel, shortPath, totalTokens, upperFirst } from '../format.ts'
+import { compact, exactTime, modelTitle, relTime, shortModel, shortPath, totalTokens, upperFirst } from '../format.ts'
 import { drawerId, drawerTab, home, now, rowChanged, rows, showToast, view, worktreeFilter } from '../store.ts'
 import { useDismiss } from './Header.tsx'
 import { Markdown } from './Markdown.tsx'
 import { IconClose, IconMore, IconPencil, IconPin } from './Icons.tsx'
-import { ContextBar, CopyIcon, ModelName, StatusBadge, TitleMeta, costShort, displayLabel } from './Table.tsx'
+import { ContextBar, CopyIcon, ModelName, ProviderBadge, StatusBadge, TitleMeta, costShort, displayLabel } from './Table.tsx'
 
 function useDetail(id: string | null) {
   const [detail, setDetail] = useState<SessionDetail | null>(null)
@@ -111,7 +111,7 @@ function Sparkline({ d }: { d: SessionDetail }) {
   for (let v = 0; v <= top + step / 2; v += step) yTicks.push(v)
   const nx = Math.max(2, Math.min(5, Math.floor(plotW / 90)))
   const xTicks = Array.from({ length: nx }, (_, i) => t0 + (span * i) / (nx - 1))
-  const limitModel = ctx.model ? shortModel(ctx.model) : 'this model'
+  const limitModel = ctx.model ? shortModel(ctx.model, d.row.provider) : 'this model'
   return (
     <div class="spark-wrap" ref={wrap}>
       {width > 0 && (
@@ -138,7 +138,7 @@ function Sparkline({ d }: { d: SessionDetail }) {
           {limitFits && ctx.limit != null && (
             <g>
               <line class="spark-limit" x1={M.left} x2={width - M.right} y1={y(ctx.limit)} y2={y(ctx.limit)} />
-              <title>{`${limitModel} limit ${ctx.limit.toLocaleString()} (${ctx.limitSource === 'calibrated' ? 'learned from its automatic compactions' : ctx.limitSource === 'window' ? "from Claude Code's auto-compact window" : '1M-context variant'})`}</title>
+              <title>{`${limitModel} limit ${ctx.limit.toLocaleString()} (${ctx.limitSource === 'calibrated' ? 'learned from its automatic compactions' : ctx.limitSource === 'window' ? "from Claude Code's auto-compact window" : ctx.limitSource === 'model' ? "from opencode's model list" : '1M-context variant'})`}</title>
             </g>
           )}
           {d.compactions.map((c, i) => {
@@ -148,7 +148,7 @@ function Sparkline({ d }: { d: SessionDetail }) {
               <g key={i}>
                 <line class="spark-tick" x1={x(t)} x2={x(t)} y1={M.top} y2={M.top + plotH} />
                 {c.preTokens ? <circle class="spark-dot" cx={x(t)} cy={y(c.preTokens)} r="3" /> : null}
-                <title>{`${c.trigger}${c.idle ? ' (idle)' : ''} compaction ${exactTime(c.at)}${c.preTokens ? `: ${c.preTokens.toLocaleString()} tokens` : ''}${c.postTokens ? ` → ${c.postTokens.toLocaleString()}` : ''}${c.model ? ` (${shortModel(c.model)})` : ''}`}</title>
+                <title>{`${c.trigger}${c.idle ? ' (idle)' : ''} compaction ${exactTime(c.at)}${c.preTokens ? `: ${c.preTokens.toLocaleString()} tokens` : ''}${c.postTokens ? ` → ${c.postTokens.toLocaleString()}` : ''}${c.model ? ` (${shortModel(c.model, d.row.provider)})` : ''}`}</title>
               </g>
             )
           })}
@@ -167,7 +167,7 @@ function Sparkline({ d }: { d: SessionDetail }) {
           <>
             {' '}
             <span class="lg-limit" /> {limitModel} limit {compact(ctx.limit)}
-            {ctx.limitSource === 'reported' ? ' (1M variant)' : ctx.limitSource === 'window' ? ' (auto-compact window)' : ' (learned)'}
+            {ctx.limitSource === 'reported' ? ' (1M variant)' : ctx.limitSource === 'window' ? ' (auto-compact window)' : ctx.limitSource === 'model' ? ' (model input limit)' : ' (learned)'}
           </>
         )}
         {!limitFits && ctx.limit != null && (
@@ -201,18 +201,22 @@ function MoreMenu({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
       </button>
       {open && (
         <div class="menu" role="menu">
-          <button role="menuitem" onClick={act(() => copyWithToast(d?.resumeCommand ?? `claude --resume ${r.sessionId}`, 'Command'))}>
+          <button role="menuitem" onClick={act(() => copyWithToast(d?.resumeCommand || resumeCommand(r), 'Command'))}>
             Copy resume command
           </button>
           <button role="menuitem" onClick={act(() => openPath('dir'))} disabled={r.cwdExists === false}>
             Open directory in Finder
           </button>
-          <button role="menuitem" onClick={act(() => openPath('transcript'))}>
-            Reveal transcript
-          </button>
-          <a role="menuitem" href={api.exportMarkdownUrl(r.sessionId)} download onClick={() => setOpen(false)}>
-            Export as Markdown
-          </a>
+          {caps(r).transcript && (
+            <>
+              <button role="menuitem" onClick={act(() => openPath('transcript'))}>
+                Reveal transcript
+              </button>
+              <a role="menuitem" href={api.exportMarkdownUrl(r.sessionId)} download onClick={() => setOpen(false)}>
+                Export as Markdown
+              </a>
+            </>
+          )}
           <hr />
           <button role="menuitem" onClick={act(() => setMeta(r, { pinned: !r.pinned }))}>
             {r.pinned ? 'Unpin' : 'Pin to top'}
@@ -228,16 +232,26 @@ function MoreMenu({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
 
 function Actions({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
   const live = isLiveInteractive(r)
+  const c = caps(r)
   return (
     <div class="drawer-actions">
-      <button class="btn primary" onClick={() => primaryLaunch(r, d?.tty ?? null)}>
-        {live ? 'Focus…' : primaryLabel(r)}
+      <button
+        class="btn primary"
+        onClick={() => primaryLaunch(r, d?.tty ?? null)}
+        title={live && c.multiClient ? `Open another window on it: ${c.name} windows share the session` : undefined}
+      >
+        {blocksResume(r) && c.focus ? 'Focus…' : primaryLabel(r)}
       </button>
-      {(live || isBackground(r)) && (
-        <button class="btn" onClick={() => runLaunch(r, 'fork')} title="claude --resume <id> --fork-session: the original is untouched">
-          Fork
-        </button>
-      )}
+      {(live || isBackground(r)) &&
+        (c.fork ? (
+          <button class="btn" onClick={() => runLaunch(r, 'fork')} title="claude --resume <id> --fork-session: the original is untouched">
+            Fork
+          </button>
+        ) : (
+          <button class="btn" disabled title={`Fork isn't available for ${c.name} sessions yet`}>
+            Fork
+          </button>
+        ))}
       <MoreMenu r={r} d={d} />
     </div>
   )
@@ -311,14 +325,14 @@ function StatStrip({ r }: { r: SessionRow }) {
   const c = r.context
   const s = r.subagents
   const costHint =
-    r.cost.source === 'reported' ? 'reported' : r.cost.source === 'partial' ? 'lower bound' : r.cost.usd == null ? '' : 'estimate'
+    r.cost.source === 'reported' || r.cost.source === 'provider' ? 'reported' : r.cost.source === 'partial' ? 'lower bound' : r.cost.usd == null ? '' : 'estimate'
   return (
     <div class="stat-strip">
       <Stat
         label="Cost"
         value={costShort(r.cost)}
         hint={costHint}
-        title={r.cost.source === 'reported' ? "Claude Code's own figure for this session" : 'Priced from transcript tokens with learned rates'}
+        title={r.cost.source === 'reported' ? "Claude Code's own figure for this session" : r.cost.source === 'provider' ? "opencode's own figure for this session" : 'Priced from transcript tokens with learned rates'}
       />
       <Stat label="Tokens" value={compact(totalTokens(r.tokens))} hint={`${compact(r.tokens.output)} output`} />
       <Stat
@@ -541,11 +555,11 @@ function Overview({ r }: { r: SessionRow }) {
       )}
       <section>
         <h3>Summary</h3>
-        {r.summary ? <p class="prose">{r.summary}</p> : <p class="faint small">Claude Code hasn't written a summary for this session yet.</p>}
+        {r.summary ? <p class="prose">{r.summary}</p> : <p class="faint small">{caps(r).name} hasn't written a summary for this session yet.</p>}
       </section>
       {r.lastMessage && r.lastMessage !== r.summary && (
         <section>
-          <h3>Latest from Claude</h3>
+          <h3>Latest from {r.provider === 'claude' ? 'Claude' : caps(r).name}</h3>
           <Clamped text={r.lastMessage} md />
         </section>
       )}
@@ -578,7 +592,8 @@ function blocks(msgs: PeekMessage[]): Block[] {
   return out
 }
 
-function Activity({ d }: { d: SessionDetail | null }) {
+function Activity({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
+  if (!caps(r).transcript) return <p class="faint small">The conversation isn't shown here for {caps(r).name} sessions yet.</p>
   if (!d) return <p class="faint small">Loading…</p>
   if (!d.recent.length) return <p class="faint small">No messages yet.</p>
   return (
@@ -627,7 +642,7 @@ function Subagents({ d }: { d: SessionDetail | null }) {
         <li key={s.agentId}>
           <span class={`sa-status sa-${s.status}`}>{s.status.replace('_', ' ')}</span>
           <span class="sa-type">{s.agentType ?? 'agent'}</span>
-          <ModelName model={s.model} />
+          <ModelName model={s.model} provider={d.row.provider} />
           {s.description && (
             <span class="sa-desc" title={s.description}>
               {s.description}
@@ -681,15 +696,19 @@ function Details({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
           </dd>
           <dt>Resume</dt>
           <dd>
-            <Copyable text={d?.resumeCommand ?? `claude --resume ${r.sessionId}`} label="Resume command" />
+            <Copyable text={d?.resumeCommand || resumeCommand(r)} label="Resume command" />
           </dd>
-          <dt>Transcript</dt>
-          <dd>
-            <Copyable text={r.transcriptPath} label="Transcript path" />
-          </dd>
+          {caps(r).transcript && (
+            <>
+              <dt>Transcript</dt>
+              <dd>
+                <Copyable text={r.transcriptPath} label="Transcript path" />
+              </dd>
+            </>
+          )}
           {r.userLabel && (
             <>
-              <dt>Claude's title</dt>
+              <dt>{r.provider === 'opencode' ? "opencode's title" : "Claude's title"}</dt>
               <dd>{r.label}</dd>
             </>
           )}
@@ -697,7 +716,7 @@ function Details({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
           <dd>{exactTime(r.startedAt) || '—'}</dd>
           <dt>Status from</dt>
           <dd>
-            {r.statusSource}
+            {r.provider === 'opencode' ? (r.liveStatus != null ? 'opencode service' : 'opencode database') : r.statusSource}
             {r.pid != null && ` · pid ${r.pid}`}
             {d?.tty && ` · ${d.tty}`}
           </dd>
@@ -757,7 +776,7 @@ function Details({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
             <tbody>
               {byModel.map(([m, t]) => (
                 <tr key={m}>
-                  <td title={m}>{shortModel(m)}</td>
+                  <td title={modelTitle(m, r.provider)}>{shortModel(m, r.provider)}</td>
                   <td class="num">{compact(t.input)}</td>
                   <td class="num">{compact(t.output)}</td>
                   <td class="num">{compact(t.cacheRead)}</td>
@@ -776,7 +795,11 @@ function Details({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
               </tr>
             </tfoot>
           </table>
-          <p class="faint small">Per-model figures are priced with learned rates; the total is Claude Code's own when it has one.</p>
+          <p class="faint small">
+            {r.cost.source === 'provider'
+              ? "Per-model figures and the total are opencode's own, recorded per request."
+              : "Per-model figures are priced with learned rates; the total is Claude Code's own when it has one."}
+          </p>
         </section>
       )}
 
@@ -852,10 +875,11 @@ export function Drawer() {
           <TitleMeta r={r} />
           {r.model && (
             <>
-              <span class="sep">·</span>
-              <ModelName model={r.model} />
+              {(r.repoName || r.worktrees.length > 0 || r.gitBranch || r.pr) && <span class="sep">·</span>}
+              <ModelName model={r.model} provider={r.provider} />
             </>
           )}
+          <ProviderBadge r={r} />
         </div>
         <Actions r={r} d={d} />
         {error && <p class="note error">Couldn't load details: {error}</p>}
@@ -864,7 +888,7 @@ export function Drawer() {
       </div>
       <div class="drawer-body">
         {tab === 'overview' && <Overview r={r} />}
-        {tab === 'activity' && <Activity d={d} />}
+        {tab === 'activity' && <Activity r={r} d={d} />}
         {tab === 'subagents' && <Subagents d={d} />}
         {tab === 'files' && <Files d={d} />}
         {tab === 'details' && <Details r={r} d={d} />}

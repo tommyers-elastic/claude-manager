@@ -4,7 +4,7 @@
 
 <h1 align="center">Claude Manager</h1>
 
-A local dashboard for every Claude Code session on your machine: what's running, what's waiting on you, what it's costing, and how full each context window is. Pick any session back up with one click.
+A local dashboard for every Claude Code session on your machine: what's running, what's waiting on you, what it's costing, and how full each context window is. Pick any session back up with one click. [opencode](https://opencode.ai) sessions show up too, in the same list.
 
 ![Sessions grouped by what needs attention](docs/screenshots/list.png)
 
@@ -43,13 +43,18 @@ A local dashboard for every Claude Code session on your machine: what's running,
 **Notifications**
 - Optional browser notifications when a session needs you or its context passes a threshold.
 
+**opencode**
+- opencode sessions sit in the same list with a small `opencode` tag, and a Tool filter appears once you have both kinds.
+- What works: live status (including **Needs you** for permission prompts and questions), cost, tokens and context gauge, child sessions as subagents, Resume, and the Usage view. Cost is opencode's own per-request figure, not an estimate.
+- What doesn't yet: Fork, Focus, the transcript in the flyout (Activity, Reveal transcript, Markdown export) and full-text search. The search box still filters opencode sessions by title, summary, first prompt, directory, branch and id, and a search with only `dir:`, `branch:` or `model:` filters lists them too.
+
 Light and dark themes follow your system.
 
 ## Requirements
 
 - **macOS only.** Resume, Fork and Focus drive iTerm2 or Terminal.app through AppleScript. Other platforms aren't supported.
 - Node 22.18+
-- The `claude` CLI on your `PATH`
+- The `claude` CLI on your `PATH` for Claude Code sessions, and/or [opencode](https://opencode.ai) for opencode sessions (its background service for live status)
 - Optional: the `gh` CLI, signed in, for richer PR details
 
 ## Run
@@ -66,15 +71,19 @@ The first start prints a URL with a one-time token. Opening it sets a cookie, so
 | `CLAUDE_MANAGER_PORT` | `4777` | Hook URLs include the port, so reinstall hooks if you change it. |
 | `CLAUDE_MANAGER_DIR` | `~/.claude-manager` | App data: index, token, config, backups. |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config root(s), `:`-separated. |
+| `OPENCODE_DATA_DIR` | `$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode` | Where opencode keeps `opencode.db`, read (read-only) for opencode sessions. |
+| `CLAUDE_MANAGER_OPENCODE_BIN` | `opencode` on `PATH`, else `~/.opencode/bin/opencode` | The opencode binary used for live status and in resume commands. Set it empty to turn opencode live status off. |
 
 `pnpm test` runs the tests, `pnpm typecheck` checks both halves.
 
 ## Safety
 
 - **Read-only on Claude's files.** The one exception is the optional **Settings → Hooks** install, which shows a diff, backs up your `settings.json` first, and adds only its own entries (uninstall removes only those). The hooks are observe-only and fail open.
+- **Read-only on opencode's files.** Its database is opened read-only and query-only: no data is ever written, migrated or checkpointed. SQLite's reader protocol for a WAL database still uses its `-wal`/`-shm` side files and may create them if opencode isn't running; they hold no data from this app.
+- **opencode live status** comes from its background service, read through `opencode api` with GET requests only. If the service isn't running, opencode sessions just show no live status: this app checks `opencode service status` first and never starts it.
 - **Local only.** It binds to `127.0.0.1`, needs a token cookie, checks the `Host` header, refuses cross-origin writes, and sends a strict CSP.
 - **Nothing is deleted.** It never removes transcripts or worktrees.
-- **Careful launching.** Actions take only a session id; the server works out the directory and command itself. A session that's open elsewhere is never resumed in a second place: you get Focus or Fork.
+- **Careful launching.** Actions take only a session id; the server works out the directory and command itself. A Claude session that's open elsewhere is never resumed in a second place: you get Focus or Fork. opencode windows are clients of its one background service, which alone writes the session, so a live opencode session can be opened in another window (Fork and Focus aren't offered for opencode). An opencode window started with `--standalone` runs its own private server that the service doesn't know about, so Resume can't tell that session is open.
 - Search text and Markdown exports are redacted for things that look like credentials. That's best effort, so read an export before sharing it.
 
 ## Design notes

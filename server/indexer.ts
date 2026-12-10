@@ -9,8 +9,7 @@ import {
   applyEntry, applySubagentEntry, newSessionAcc, newSubagentAcc, parseLine, splitLines,
   type SessionAcc, type SubagentAcc, type TextRow,
 } from './parse.ts'
-
-export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+import { UUID_RE } from './providers/ids.ts'
 const AGENT_RE = /^agent-([A-Za-z0-9_-]{1,64})\.jsonl$/
 const CHUNK = 4 * 1024 * 1024
 const SESSION_ACC_V = 11
