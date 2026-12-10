@@ -66,12 +66,14 @@ The first start prints a URL with a one-time token. Opening it sets a cookie, so
 | `CLAUDE_MANAGER_PORT` | `4777` | Hook URLs include the port, so reinstall hooks if you change it. |
 | `CLAUDE_MANAGER_DIR` | `~/.claude-manager` | App data: index, token, config, backups. |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config root(s), `:`-separated. |
+| `OPENCODE_DATA_DIR` | `$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode` | Where opencode keeps `opencode.db`, read (read-only) for opencode sessions. |
 
 `pnpm test` runs the tests, `pnpm typecheck` checks both halves.
 
 ## Safety
 
 - **Read-only on Claude's files.** The one exception is the optional **Settings → Hooks** install, which shows a diff, backs up your `settings.json` first, and adds only its own entries (uninstall removes only those). The hooks are observe-only and fail open.
+- **Read-only on opencode's files.** Its database is opened read-only and query-only: no data is ever written, migrated or checkpointed. SQLite's reader protocol for a WAL database still uses its `-wal`/`-shm` side files and may create them if opencode isn't running; they hold no data from this app.
 - **Local only.** It binds to `127.0.0.1`, needs a token cookie, checks the `Host` header, refuses cross-origin writes, and sends a strict CSP.
 - **Nothing is deleted.** It never removes transcripts or worktrees.
 - **Careful launching.** Actions take only a session id; the server works out the directory and command itself. A session that's open elsewhere is never resumed in a second place: you get Focus or Fork.

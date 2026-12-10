@@ -215,6 +215,7 @@ export function createServer(opts: ServerOptions, h: Handlers): http.Server {
       if (ex && method === 'GET' && isSessionId(ex[1])) {
         const row = h.exportRow(ex[1])
         if (!row) return send(res, 404, { error: 'unknown session' })
+        if (row.provider !== 'claude') return send(res, 404, { error: 'export is not available for this kind of session yet' })
         if (!fs.existsSync(row.transcriptPath)) return send(res, 404, { error: 'transcript no longer exists' })
         res.writeHead(200, {
           ...SECURITY_HEADERS,

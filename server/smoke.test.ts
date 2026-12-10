@@ -31,7 +31,7 @@ before(async () => {
   const port = await freePort()
   base = `http://127.0.0.1:${port}`
   child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/main.ts', '--no-open'], {
-    env: { ...process.env, CLAUDE_MANAGER_DIR: path.join(dir, 'app'), CLAUDE_CONFIG_DIR: path.join(dir, 'cfg'), CLAUDE_MANAGER_PORT: String(port) },
+    env: { ...process.env, CLAUDE_MANAGER_DIR: path.join(dir, 'app'), CLAUDE_CONFIG_DIR: path.join(dir, 'cfg'), OPENCODE_DATA_DIR: path.join(dir, 'opencode'), CLAUDE_MANAGER_PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let out = ''

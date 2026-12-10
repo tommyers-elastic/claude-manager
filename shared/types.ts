@@ -31,6 +31,7 @@ export type CostSource =
   | 'reported' // Claude Code's own cost-state, written at session exit, still current
   | 'estimated' // tokens x rates (learned from cost-state history, or seeded)
   | 'partial' // some models had no known rate: total is a lower bound
+  | 'provider' // the session's own tool recorded it per request (opencode), subagents included: authoritative
   | 'unknown'
 
 export interface Cost {
@@ -76,7 +77,8 @@ export interface Context {
   tokens: number | null
   /** Effective limit used for pct, and where it came from. */
   limit: number | null
-  limitSource: 'calibrated' | 'window' | 'reported' | null
+  /** 'model': the tool's own model list (opencode's models.dev cache), the input limit it compacts against. */
+  limitSource: 'calibrated' | 'window' | 'reported' | 'model' | null
   pct: number | null
   /** The model whose limit this is: the one in use at the latest request. */
   model: string | null

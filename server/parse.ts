@@ -52,6 +52,23 @@ export interface PendingAgentCall {
   subagentType: string | null
 }
 
+/**
+ * Facts a provider's tool records itself and the Store takes as given rather
+ * than deriving (opencode). Claude sessions never carry this.
+ */
+export interface ProviderFacts {
+  /** The tool's own cost for the whole session, subagents included. */
+  costUSD: number
+  /** The same, per model (main thread and subagents). */
+  costByModel: Record<string, number>
+  /** Per local day (YYYY-MM-DD) and model, for the usage view. */
+  costDaily: Record<string, Record<string, number>>
+  /** Context limit of the latest model, from the tool's model list; null when unknown. */
+  contextLimit: number | null
+  /** Archived in the tool itself: the app's default until the user sets it here. */
+  archivedAt: string | null
+}
+
 export interface SessionAcc {
   v: 9
   sessionId: string
@@ -94,6 +111,8 @@ export interface SessionAcc {
   requests: number
   /** Tokens per local calendar day (YYYY-MM-DD) and model, last 120 days. */
   daily: Daily
+  /** Set by non-Claude providers only. */
+  provided?: ProviderFacts
 }
 
 export function newSessionAcc(sessionId: string): SessionAcc {
@@ -129,7 +148,7 @@ export function localDay(iso: string): string | null {
 
 export type Daily = Record<string, Record<string, TokenTotals>>
 
-function addDaily(daily: Daily, at: string | null, model: string, t: TokenTotals) {
+export function addDaily(daily: Daily, at: string | null, model: string, t: TokenTotals) {
   const day = at ? localDay(at) : null
   if (!day || !totalTokens(t)) return
   const d = (daily[day] ??= {})
@@ -205,14 +224,14 @@ function pushCapped<T>(arr: T[], item: T, max: number) {
   if (arr.length > max) arr.splice(0, arr.length - max)
 }
 
-function noteFile(acc: { filesTouched: string[] }, p: unknown) {
+export function noteFile(acc: { filesTouched: string[] }, p: unknown) {
   if (typeof p !== 'string' || !p.startsWith('/')) return
   const i = acc.filesTouched.indexOf(p)
   if (i >= 0) acc.filesTouched.splice(i, 1)
   pushCapped(acc.filesTouched, p, MAX_FILES)
 }
 
-function pushSeries(acc: SessionAcc, at: string, tokens: number) {
+export function pushSeries(acc: SessionAcc, at: string, tokens: number) {
   acc.contextSeries.push([at, tokens])
   if (acc.contextSeries.length > MAX_SERIES) {
     // Halve resolution of the older half, keep the newest points intact.

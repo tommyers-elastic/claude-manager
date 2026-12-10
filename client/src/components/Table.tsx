@@ -145,7 +145,9 @@ export function ContextBar({ r, wide }: { r: SessionRow; wide?: boolean }) {
         ? `Limit ${c.limit.toLocaleString()}: this session ran the 1M-context variant.`
         : c.limitSource === 'window'
           ? `Compacts at about ${c.limit.toLocaleString()}: Claude Code's auto-compact window for this model, less its 33k buffer.`
-          : `Limit ${c.limit.toLocaleString()}, learned from this model's automatic compactions.`
+          : c.limitSource === 'model'
+            ? `Limit ${c.limit.toLocaleString()}: the model's input limit in opencode's model list.`
+            : `Limit ${c.limit.toLocaleString()}, learned from this model's automatic compactions.`
       : "Limit unknown: it's learned once this model auto-compacts.",
     c.compactions
       ? `Compacted ${c.compactions} time${c.compactions === 1 ? '' : 's'}${c.lastCompactedAt ? `, last ${exactTime(c.lastCompactedAt)}` : ''}`

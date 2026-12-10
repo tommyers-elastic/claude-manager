@@ -22,6 +22,17 @@ export function claudeRoots(): string[] {
   return roots.map((r) => path.resolve(r))
 }
 
+/** opencode's data directory (holds opencode.db). OPENCODE_DATA_DIR overrides; read-only to us. */
+export function opencodeDataDir(): string {
+  if (process.env.OPENCODE_DATA_DIR) return path.resolve(process.env.OPENCODE_DATA_DIR)
+  return path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'opencode')
+}
+
+/** opencode's cached model list (from models.dev), for context limits. */
+export function opencodeModelsFile(): string {
+  return path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'opencode', 'models.json')
+}
+
 export const DEFAULT_CONFIG: AppConfig = {
   staleDays: 7,
   pollMs: 2500,

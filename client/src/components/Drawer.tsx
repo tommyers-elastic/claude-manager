@@ -138,7 +138,7 @@ function Sparkline({ d }: { d: SessionDetail }) {
           {limitFits && ctx.limit != null && (
             <g>
               <line class="spark-limit" x1={M.left} x2={width - M.right} y1={y(ctx.limit)} y2={y(ctx.limit)} />
-              <title>{`${limitModel} limit ${ctx.limit.toLocaleString()} (${ctx.limitSource === 'calibrated' ? 'learned from its automatic compactions' : ctx.limitSource === 'window' ? "from Claude Code's auto-compact window" : '1M-context variant'})`}</title>
+              <title>{`${limitModel} limit ${ctx.limit.toLocaleString()} (${ctx.limitSource === 'calibrated' ? 'learned from its automatic compactions' : ctx.limitSource === 'window' ? "from Claude Code's auto-compact window" : ctx.limitSource === 'model' ? "from opencode's model list" : '1M-context variant'})`}</title>
             </g>
           )}
           {d.compactions.map((c, i) => {
@@ -167,7 +167,7 @@ function Sparkline({ d }: { d: SessionDetail }) {
           <>
             {' '}
             <span class="lg-limit" /> {limitModel} limit {compact(ctx.limit)}
-            {ctx.limitSource === 'reported' ? ' (1M variant)' : ctx.limitSource === 'window' ? ' (auto-compact window)' : ' (learned)'}
+            {ctx.limitSource === 'reported' ? ' (1M variant)' : ctx.limitSource === 'window' ? ' (auto-compact window)' : ctx.limitSource === 'model' ? ' (model input limit)' : ' (learned)'}
           </>
         )}
         {!limitFits && ctx.limit != null && (
@@ -311,14 +311,14 @@ function StatStrip({ r }: { r: SessionRow }) {
   const c = r.context
   const s = r.subagents
   const costHint =
-    r.cost.source === 'reported' ? 'reported' : r.cost.source === 'partial' ? 'lower bound' : r.cost.usd == null ? '' : 'estimate'
+    r.cost.source === 'reported' || r.cost.source === 'provider' ? 'reported' : r.cost.source === 'partial' ? 'lower bound' : r.cost.usd == null ? '' : 'estimate'
   return (
     <div class="stat-strip">
       <Stat
         label="Cost"
         value={costShort(r.cost)}
         hint={costHint}
-        title={r.cost.source === 'reported' ? "Claude Code's own figure for this session" : 'Priced from transcript tokens with learned rates'}
+        title={r.cost.source === 'reported' ? "Claude Code's own figure for this session" : r.cost.source === 'provider' ? "opencode's own figure for this session" : 'Priced from transcript tokens with learned rates'}
       />
       <Stat label="Tokens" value={compact(totalTokens(r.tokens))} hint={`${compact(r.tokens.output)} output`} />
       <Stat

@@ -3,7 +3,8 @@
 
 import type { AppConfig, LaunchAction } from '../shared/types.ts'
 import {
-  APP_DIR, claudeRoots, ensureAppDir, HOST, loadConfig, loadToken, PORT, readRetentionDays, sanitizeConfig, saveConfig,
+  APP_DIR, claudeRoots, ensureAppDir, HOST, loadConfig, loadToken, opencodeDataDir, opencodeModelsFile, PORT, readRetentionDays,
+  sanitizeConfig, saveConfig,
 } from './config.ts'
 import { Db } from './db.ts'
 import * as hooks from './hooks.ts'
@@ -12,6 +13,7 @@ import { launch, openPath } from './launcher.ts'
 import { daemonStatus, ttyOf } from './live.ts'
 import { isSessionId, providers } from './providers/index.ts'
 import { claude } from './providers/claude.ts'
+import { ModelLimits, OpencodeReader } from './providers/opencode/reader.ts'
 import { Pricing } from './pricing.ts'
 import { search } from './search.ts'
 import { Store } from './store.ts'
@@ -52,6 +54,13 @@ const indexer = new Indexer(db, roots, {
 })
 indexer.excludeDirs = config.excludeDirs
 indexer.searchToolOutput = config.searchToolOutput
+
+// opencode history, read-only from its own database (live status comes separately).
+const opencode = new OpencodeReader(opencodeDataDir(), {
+  session: (i) => store.setSession(i),
+  subagent: (i) => store.setSubagent(i),
+  removed: (i) => store.removed(i.sessionId, i.agentId),
+}, new ModelLimits(opencodeModelsFile()))
 
 // ---- live polling: only while a tab is open (or right after a hook event)
 
@@ -113,7 +122,8 @@ function applyMeta(id: string, patch: Record<string, unknown>) {
   const next = {
     session_id: id,
     pinned: typeof patch.pinned === 'boolean' ? (patch.pinned ? 1 : 0) : cur.pinned,
-    archived: typeof patch.archived === 'boolean' ? (patch.archived ? 1 : 0) : cur.archived,
+    // Only an explicit choice is stored; otherwise the current value (possibly unset) is kept.
+    archived: typeof patch.archived === 'boolean' ? (patch.archived ? 1 : -1) : cur.archived,
     label: 'userLabel' in patch ? (str(patch.userLabel, 200) ?? null) : cur.label,
     notes: 'notes' in patch ? (str(patch.notes, 20_000) ?? null) : cur.notes,
   }
@@ -241,7 +251,8 @@ server.listen(PORT, HOST, async () => {
 
   const t0 = Date.now()
   await poll()
-  await indexer.start()
+  // Both before `ready`, so the first load raises no alerts. opencode never throws here.
+  await Promise.all([indexer.start(), opencode.start()])
   // Linked worktrees, for the worktree chip on session rows.
   const refreshWorktrees = () => worktrees.linked().then((l) => store.setWorktrees(l)).catch((e) => console.error('[worktrees]', e))
   void refreshWorktrees()
@@ -260,6 +271,7 @@ server.listen(PORT, HOST, async () => {
 
 function shutdown() {
   indexer.stop()
+  opencode.stop()
   if (daemonTimer) clearInterval(daemonTimer)
   server.close()
   try { db.close() } catch {}

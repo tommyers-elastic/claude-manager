@@ -93,9 +93,10 @@ export class Store {
    * context, cost record). Claude's indexer builds one by parsing JSONL;
    * opencode will build one from its database rows and call this too, with
    * `path` naming what to read for the drawer's recent messages. The provider
-   * itself comes from the id's shape. Still Claude-only beyond this point:
-   * costState (Claude's cost record; opencode's precomputed cost will need its
-   * own field here), subagents via setSubagent, and readTail in detail().
+   * itself comes from the id's shape. Claude's cost record is `costState`;
+   * a provider whose tool prices requests itself sets `acc.provided` instead,
+   * and those figures are used as given (cost, usage, context limit). An empty
+   * `path` means there is no Claude transcript to read for the drawer.
    */
   setSession(i: { sessionId: string; root: string; projectDir: string; path: string; size: number; mtimeMs: number; acc: SessionAcc }) {
     const s = this.state(i.sessionId)
@@ -290,7 +291,7 @@ export class Store {
     const samples = new Map<string, number[]>()
     for (const s of this.sessions.values()) {
       const acc = s.acc
-      if (!acc) continue
+      if (!acc || s.provider !== 'claude') continue
       for (const c of acc.compactions) {
         // Keyed by the exact model and window variant in use when it compacted.
         const m = c.model ?? null
@@ -323,6 +324,15 @@ export class Store {
     const compactions = acc?.compactions ?? []
     const tokens = acc?.lastContext ?? null
     const model = acc?.lastContextModel ?? null
+    if (acc?.provided) {
+      // The tool's own model list; Claude Code's windows and calibration don't apply.
+      const limit = acc.provided.contextLimit
+      return {
+        tokens, limit, limitSource: limit ? 'model' : null,
+        pct: tokens !== null && limit ? Math.min(100, (tokens / limit) * 100) : null,
+        model, compactions: compactions.length, lastCompactedAt: compactions.at(-1)?.at ?? null,
+      }
+    }
     // No guessing: the limit is learned from this model's own auto-compactions, or
     // read from a 1M-variant marker in the session's cost record. Otherwise unknown.
     const oneM = !!(acc && model && hasOneMillion(acc, model))
@@ -427,7 +437,7 @@ export class Store {
       for (const [m, t] of Object.entries(sub.acc.tokensByModel)) { tokens = addTokens(tokens, t); models.add(m) }
     }
 
-    const cost = sessionCost(this.pricing, {
+    const cost: SessionRow['cost'] = acc?.provided ? { usd: acc.provided.costUSD, source: 'provider' } : sessionCost(this.pricing, {
       costState: acc?.costState ?? null,
       requests: acc?.requests ?? 0,
       mainByModel,
@@ -484,7 +494,8 @@ export class Store {
       version: acc?.version ?? null,
       continuedIn: acc?.continuedIn ?? null,
       pinned: um.pinned === 1,
-      archived: um.archived === 1,
+      // Unset (0) falls back to the tool's own archive (opencode); 1 and -1 are the user's choice here.
+      archived: um.archived === 1 || (um.archived === 0 && !!acc?.provided?.archivedAt),
       userLabel: um.label,
       notes: um.notes,
     }
@@ -516,7 +527,8 @@ export class Store {
     const add = (m: string, t: TokenTotals) => { byModel[m] = { ...addTokens(byModel[m] ?? { ...emptyTokens(), usd: null } as any, t), usd: null } }
     for (const [m, t] of Object.entries(acc?.tokensByModel ?? {})) add(m, t)
     for (const sub of s.subs.values()) for (const [m, t] of Object.entries(sub.acc.tokensByModel)) add(m, t)
-    for (const [m, t] of Object.entries(byModel)) t.usd = this.pricing.price(m, t)
+    const provided = acc?.provided
+    for (const [m, t] of Object.entries(byModel)) t.usd = provided ? (provided.costByModel[m] ?? 0) : this.pricing.price(m, t)
 
     return {
       row,
@@ -526,7 +538,7 @@ export class Store {
       subagents: this.subagentList(s),
       filesTouched: [...(acc?.filesTouched ?? [])].reverse(),
       lastTool: acc?.lastTool ?? null,
-      recent: s.path ? readTail(s.path, 40) : [],
+      recent: s.path && s.provider === 'claude' ? readTail(s.path, 40) : [],
       resumeCommand: providerFor(row.provider)?.displayCommand(row) ?? '',
       tty,
       hookEvents: [...s.hooks].reverse(),
@@ -552,11 +564,14 @@ export class Store {
     const inRange = new Set(dayList)
     const bucket = (): UsageBucket => ({ tokens: 0, requests: 0, usd: null, unpricedTokens: 0 })
     let scale = 1
+    // Set for sessions whose tool recorded cost per request (opencode): used as given.
+    let given: Record<string, Record<string, number>> | null = null
+    let day = ''
     const add = (b: UsageBucket, model: string, t: TokenTotals) => {
       const n = totalTokens(t)
       b.tokens += n
       b.requests += t.requests
-      const p = this.pricing.price(model, t)
+      const p = given ? (given[day]?.[model] ?? 0) : this.pricing.price(model, t)
       if (p === null) b.unpricedTokens += n
       else b.usd = (b.usd ?? 0) + p * scale
     }
@@ -571,18 +586,28 @@ export class Store {
       if (!row) continue
       const mine = { ...bucket(), sessionId: id, label: row.userLabel ?? row.label, cwd: row.cwd }
       const projKey = row.cwd ?? ''
-      const dailies = [s.acc?.daily, ...[...s.subs.values()].map((x) => x.acc.daily)]
+      let dailies = [s.acc?.daily, ...[...s.subs.values()].map((x) => x.acc.daily)]
       scale = 1
-      if (row.cost.usd !== null) {
+      given = s.acc?.provided?.costDaily ?? null
+      if (given) {
+        // Its cost is per day and model across the session and its subagents, so merge their tokens to match.
+        const merged: Record<string, Record<string, TokenTotals>> = {}
+        for (const daily of dailies) for (const [d, models] of Object.entries(daily ?? {})) {
+          const into = (merged[d] ??= {})
+          for (const [m, t] of Object.entries(models)) into[m] = addTokens(into[m] ?? emptyTokens(), t)
+        }
+        dailies = [merged]
+      } else if (row.cost.usd !== null) {
         const lifetime = bucket()
         for (const daily of dailies) for (const models of Object.values(daily ?? {})) for (const [m, t] of Object.entries(models)) add(lifetime, m, t)
         if (lifetime.usd && !lifetime.unpricedTokens) scale = row.cost.usd / lifetime.usd
       }
       for (const daily of dailies) {
-        for (const [day, models] of Object.entries(daily ?? {})) {
-          if (!inRange.has(day)) continue
+        for (const [d, models] of Object.entries(daily ?? {})) {
+          if (!inRange.has(d)) continue
+          day = d
           for (const [model, t] of Object.entries(models)) {
-            add(byDay.get(day)!, model, t)
+            add(byDay.get(d)!, model, t)
             add(total, model, t)
             add(mine, model, t)
             let m = byModel.get(model)

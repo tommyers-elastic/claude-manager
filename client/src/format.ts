@@ -70,7 +70,7 @@ function usd(n: number): string {
 
 export function costText(c: Cost): string {
   if (c.usd == null || c.source === 'unknown') return '—'
-  const prefix = c.source === 'reported' ? '$' : c.source === 'partial' ? '≥$' : '~$'
+  const prefix = c.source === 'reported' || c.source === 'provider' ? '$' : c.source === 'partial' ? '≥$' : '~$'
   return prefix + usd(c.usd)
 }
 
@@ -85,6 +85,8 @@ export function costTitle(c: Cost): string {
       return "$ — Claude Code's own figure, recorded when the session last exited. Indicative on subscription plans."
     case 'estimated':
       return '~$ — estimate: Claude Code records a cost when a session exits, and there is none covering this session\'s latest work (it is running, was resumed, or never exited cleanly). Those tokens are priced with rates learned from earlier records. Indicative on subscription plans.'
+    case 'provider':
+      return "$ — opencode's own figure, recorded per request (subagents included)."
     case 'partial':
       return `Lower bound: no known rate for ${c.unpricedModels?.join(', ') ?? 'some models'}.`
     default:

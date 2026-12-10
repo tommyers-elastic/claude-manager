@@ -24,6 +24,7 @@ export interface FileRow {
 export interface UserMeta {
   session_id: string
   pinned: number
+  /** 1 archived, -1 unarchived by the user, 0 never set (an opencode session then follows opencode's own archive). */
   archived: number
   label: string | null
   notes: string | null
