@@ -5,7 +5,8 @@
 // provider, see providers/), every value is validated and shell-quoted, and
 // AppleScript receives the command as argv (never spliced into script
 // source). A live session is never plainly resumed: two writers on one
-// transcript lose messages.
+// transcript lose messages. The exception is a tool whose windows are clients
+// of one writer process (Provider.multiClient, opencode's background service).
 
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
@@ -75,6 +76,8 @@ on run argv
   end tell
   return "notfound"
 end run`
+
+const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 function exec(cmd: string, args: string[]): Promise<{ ok: boolean; out: string }> {
   return new Promise((resolve) => {
@@ -175,6 +178,10 @@ export function liveReason(entries: LiveEntry[], sessionId: string, name: string
 export async function launch(row: SessionRow, action: LaunchAction, config: AppConfig, roots: string[]): Promise<LaunchResult> {
   const provider = providerFor(row.provider)
   if (!provider) return { provider: row.provider, ok: false, message: 'Sessions of this kind can\'t be opened yet.', command: '' }
+  if (!provider.actions.has(action)) {
+    const command = buildCommand(row, 'resume', roots[0]) ?? provider.displayCommand({ ...row, cwd: null })
+    return { provider: row.provider, ok: false, message: `${upperFirst(action)} isn't available for ${provider.name} sessions.`, command }
+  }
   return { provider: row.provider, ...(await launchWith(provider, row, action, config, roots)) }
 }
 
@@ -211,7 +218,8 @@ async function launchWith(provider: Provider, row: SessionRow, action: LaunchAct
     if (!row.cwd || !SAFE_PATH.test(row.cwd)) return { ok: false, message: 'Unknown or unsafe working directory.', command }
     if (!fs.existsSync(row.cwd)) return { ok: false, message: `Directory no longer exists: ${row.cwd}`, command }
     if (!buildCommand(row, action, defaultRoot)) return { ok: false, message: 'Unsafe characters in the path: copy the command instead.', command }
-    const why = action === 'resume' ? await stillLive(row, provider, roots) : null
+    // A tool whose windows share one writer can open a live session again: it's another client, not another writer.
+    const why = action === 'resume' && !provider.multiClient ? await stillLive(row, provider, roots) : null
     if (why) {
       return { ok: false, message: `Not resuming: ${why}. Two processes writing one transcript lose messages, so focus it or fork instead.`, command }
     }
@@ -225,7 +233,8 @@ async function launchWith(provider: Provider, row: SessionRow, action: LaunchAct
     return { ok: false, message: `Couldn't open ${config.terminal === 'iterm' ? 'iTerm2' : 'Terminal'}: ${r.out}.${perm}`, command }
   }
   const verb = action === 'fork' ? 'Forked into' : action === 'attach' ? 'Attached in' : 'Resumed in'
-  return { ok: true, message: `${verb} a new ${config.terminal === 'iterm' ? 'iTerm2' : 'Terminal'} window.${mode}`, command }
+  const shared = provider.multiClient && row.liveStatus ? ` It's also open elsewhere; ${provider.name} windows share the session.` : ''
+  return { ok: true, message: `${verb} a new ${config.terminal === 'iterm' ? 'iTerm2' : 'Terminal'} window.${shared}${mode}`, command }
 }
 
 /** Open a directory in Finder, or reveal the transcript file. Paths come from the index only. */

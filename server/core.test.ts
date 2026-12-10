@@ -215,7 +215,9 @@ test('session ids are strict per provider: they reach terminal commands unquoted
   assert.equal(buildCommand(row(uuid, 'claude'), 'resume', '/r'), `cd '/tmp' && claude --resume ${uuid}`)
   assert.equal(buildCommand(row(ses, 'claude'), 'resume', '/r'), null)
   assert.equal(buildCommand(row(uuid, 'opencode'), 'resume', '/r'), null)
-  assert.equal(buildCommand(row(ses, 'opencode'), 'resume', '/r'), null) // no opencode provider yet
+  // The opencode binary is plain `opencode` or its install path, depending on this machine's PATH.
+  assert.match(buildCommand(row(ses, 'opencode'), 'resume', '/r') ?? '', new RegExp(`^cd '/tmp' && (opencode|'/[^']+/opencode') -s ${ses}$`))
+  for (const a of ['fork', 'focus', 'attach'] as const) assert.equal(buildCommand(row(ses, 'opencode'), a, '/r'), null)
 })
 
 test('hook events need a real UUID session id', async () => {

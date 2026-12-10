@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { PeekMessage, PrState, SessionDetail, SessionRow, WorktreeStatus } from '../../../shared/types.ts'
-import { copyWithToast, safeHttpUrl, isBackground, isLiveInteractive, primaryLabel, primaryLaunch, runLaunch, setMeta } from '../actions.ts'
+import { blocksResume, caps, copyWithToast, safeHttpUrl, isBackground, isLiveInteractive, primaryLabel, primaryLaunch, resumeCommand, runLaunch, setMeta } from '../actions.ts'
 import { api } from '../api.ts'
 import { compact, exactTime, relTime, shortModel, shortPath, totalTokens, upperFirst } from '../format.ts'
 import { drawerId, drawerTab, home, now, rowChanged, rows, showToast, view, worktreeFilter } from '../store.ts'
@@ -201,18 +201,22 @@ function MoreMenu({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
       </button>
       {open && (
         <div class="menu" role="menu">
-          <button role="menuitem" onClick={act(() => copyWithToast(d?.resumeCommand ?? `claude --resume ${r.sessionId}`, 'Command'))}>
+          <button role="menuitem" onClick={act(() => copyWithToast(d?.resumeCommand || resumeCommand(r), 'Command'))}>
             Copy resume command
           </button>
           <button role="menuitem" onClick={act(() => openPath('dir'))} disabled={r.cwdExists === false}>
             Open directory in Finder
           </button>
-          <button role="menuitem" onClick={act(() => openPath('transcript'))}>
-            Reveal transcript
-          </button>
-          <a role="menuitem" href={api.exportMarkdownUrl(r.sessionId)} download onClick={() => setOpen(false)}>
-            Export as Markdown
-          </a>
+          {caps(r).transcript && (
+            <>
+              <button role="menuitem" onClick={act(() => openPath('transcript'))}>
+                Reveal transcript
+              </button>
+              <a role="menuitem" href={api.exportMarkdownUrl(r.sessionId)} download onClick={() => setOpen(false)}>
+                Export as Markdown
+              </a>
+            </>
+          )}
           <hr />
           <button role="menuitem" onClick={act(() => setMeta(r, { pinned: !r.pinned }))}>
             {r.pinned ? 'Unpin' : 'Pin to top'}
@@ -228,16 +232,26 @@ function MoreMenu({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
 
 function Actions({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
   const live = isLiveInteractive(r)
+  const c = caps(r)
   return (
     <div class="drawer-actions">
-      <button class="btn primary" onClick={() => primaryLaunch(r, d?.tty ?? null)}>
-        {live ? 'Focus…' : primaryLabel(r)}
+      <button
+        class="btn primary"
+        onClick={() => primaryLaunch(r, d?.tty ?? null)}
+        title={live && c.multiClient ? `Open another window on it: ${c.name} windows share the session` : undefined}
+      >
+        {blocksResume(r) && c.focus ? 'Focus…' : primaryLabel(r)}
       </button>
-      {(live || isBackground(r)) && (
-        <button class="btn" onClick={() => runLaunch(r, 'fork')} title="claude --resume <id> --fork-session: the original is untouched">
-          Fork
-        </button>
-      )}
+      {(live || isBackground(r)) &&
+        (c.fork ? (
+          <button class="btn" onClick={() => runLaunch(r, 'fork')} title="claude --resume <id> --fork-session: the original is untouched">
+            Fork
+          </button>
+        ) : (
+          <button class="btn" disabled title={`Fork isn't available for ${c.name} sessions yet`}>
+            Fork
+          </button>
+        ))}
       <MoreMenu r={r} d={d} />
     </div>
   )
@@ -681,15 +695,19 @@ function Details({ r, d }: { r: SessionRow; d: SessionDetail | null }) {
           </dd>
           <dt>Resume</dt>
           <dd>
-            <Copyable text={d?.resumeCommand ?? `claude --resume ${r.sessionId}`} label="Resume command" />
+            <Copyable text={d?.resumeCommand || resumeCommand(r)} label="Resume command" />
           </dd>
-          <dt>Transcript</dt>
-          <dd>
-            <Copyable text={r.transcriptPath} label="Transcript path" />
-          </dd>
+          {caps(r).transcript && (
+            <>
+              <dt>Transcript</dt>
+              <dd>
+                <Copyable text={r.transcriptPath} label="Transcript path" />
+              </dd>
+            </>
+          )}
           {r.userLabel && (
             <>
-              <dt>Claude's title</dt>
+              <dt>{r.provider === 'opencode' ? "opencode's title" : "Claude's title"}</dt>
               <dd>{r.label}</dd>
             </>
           )}

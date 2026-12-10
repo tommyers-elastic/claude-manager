@@ -383,3 +383,134 @@ test('cost and tokens are keyed by the same model when a message names none', as
   assert.deepEqual(Object.keys(acc.tokensByModel), ['moonshot/kimi'])
   assert.deepEqual(Object.keys(acc.provided!.costByModel), ['moonshot/kimi'])
 })
+
+// ---- live state (opencode api responses) and the resume command
+
+test('live: service status, busy list and pending prompts parse; unknown shapes and bad ids are tolerated', async () => {
+  const { buildEntries, parseActive, parsePending, parseServiceStatus } = await import('./providers/opencode/live.ts')
+  const a = 'ses_d9fcb6309ffexC8ezRy2S2oAWj'
+  const b = 'ses_2b67e6e11ffeMGAKLpygqkKo5t'
+
+  assert.equal(parseServiceStatus('http://127.0.0.1:49374\n'), 'http://127.0.0.1:49374')
+  for (const out of ['stopped\n', '', 'Error: something\nhttp://127.0.0.1:1', 'http://x y']) assert.equal(parseServiceStatus(out), null, out)
+
+  assert.deepEqual(parseActive(JSON.stringify({ data: { [a]: { type: 'running' }, "ses_x';rm": {}, 'nope': {}, [b]: { type: 'other' } } })), [a, b])
+  assert.deepEqual(parseActive('{"data":{}}'), [])
+  for (const bad of ['[]', '{"data":[]}', '{}', 'null', 'not json']) assert.throws(() => parseActive(bad), bad)
+
+  const perm = { id: 'per_1', sessionID: a, action: 'shell', resources: ['echo hello-from-bash'], save: ['echo *'] }
+  assert.equal(parsePending(JSON.stringify({ data: [perm] }), a, 'permission'), 'shell permission (echo hello-from-bash)')
+  assert.equal(parsePending(JSON.stringify({ data: [{ ...perm, message: 'Run\nrm -rf build?' }] }), a, 'permission'), 'Run rm -rf build?')
+  assert.equal(parsePending(JSON.stringify({ data: [{ ...perm, sessionID: b }] }), a, 'permission'), null)
+  assert.equal(parsePending(JSON.stringify({ data: [{ id: 'frm_1', sessionID: a, title: 'Which database?', fields: [] }] }), a, 'form'), 'question: Which database?')
+  // As the question tool sends it (real response, trimmed).
+  const q = { id: 'frm_2', sessionID: a, title: 'Questions', metadata: { kind: 'question' }, fields: [{ key: 'q0', title: 'Color choice', description: 'Do you prefer red or blue?', type: 'string', options: [] }] }
+  assert.equal(parsePending(JSON.stringify({ data: [q] }), a, 'form'), 'question: Do you prefer red or blue?')
+  assert.equal(parsePending(JSON.stringify({ data: [{ ...q, fields: [{ title: 'Color choice' }] }] }), a, 'form'), 'question: Color choice')
+  assert.equal(parsePending(JSON.stringify({ data: [{ ...q, fields: 'x', title: 7 }] }), a, 'form'), 'question')
+  assert.equal(parsePending(JSON.stringify({ data: [{ id: 'per_2', action: 42, resources: 'x' }] }), a, 'permission'), 'tool permission')
+  assert.equal(parsePending(`{"data":[{"sessionID":"${a}","action":"${'x'.repeat(500)}"}]}`, a, 'permission')!.length, 140)
+  for (const empty of ['{"data":[]}', '{"data":{}}', '{}', 'null', '[1]', 'oops', '{"data":[null,1,"x"]}']) {
+    assert.equal(parsePending(empty, a, 'permission'), null, empty)
+  }
+
+  // Children fold into their top-level row; the session's own prompt wins over a subagent's.
+  const child = 'ses_c0ffee00000000000000000001'
+  const tree = (id: string) => (id === child ? a : id === a || id === b ? id : null)
+  const entries = buildEntries([child, a, b, 'ses_unknown0000000000000', 'bad id'], new Map([[child, 'shell permission (ls)']]), tree)
+  assert.deepEqual(entries.map((e) => [e.sessionId, e.provider, e.status, e.waitingFor, e.pid]), [
+    [a, 'opencode', 'waiting', 'subagent: shell permission (ls)', null],
+    [b, 'opencode', 'busy', null, null],
+  ])
+  const own = buildEntries([a, child], new Map([[child, 'x'], [a, 'question: y']]), tree)
+  assert.deepEqual(own.map((e) => [e.status, e.waitingFor]), [['waiting', 'question: y']])
+  // A tree that names an invalid id can't smuggle it in.
+  assert.deepEqual(buildEntries([a], new Map(), () => "ses_x' && rm -rf ~"), [])
+})
+
+test('live: opencode is found on PATH, else at its default install path', async () => {
+  const { findBinary } = await import('./providers/opencode/live.ts')
+  const has = (...paths: string[]) => (p: string) => paths.includes(p)
+  assert.deepEqual(findBinary('/usr/bin:/opt/oc/bin', '/Users/me', has('/opt/oc/bin/opencode', '/Users/me/.opencode/bin/opencode')), { path: '/opt/oc/bin/opencode', onPath: true })
+  assert.deepEqual(findBinary('relative:/usr/bin', '/Users/me', has('/Users/me/.opencode/bin/opencode', 'relative/opencode')), { path: '/Users/me/.opencode/bin/opencode', onPath: false })
+  assert.equal(findBinary('', '/Users/me', has()), null)
+})
+
+test('resume command: quoted directory, validated id, unsafe paths refused; opencode offers resume only', async () => {
+  const { opencode, resumeCommand } = await import('./providers/opencode/provider.ts')
+  const id = 'ses_d9fcb6309ffexC8ezRy2S2oAWj'
+  assert.equal(resumeCommand({ sessionId: id, cwd: "/Users/me/it's here" }, 'opencode'), `cd '/Users/me/it'\\''s here' && opencode -s ${id}`)
+  assert.equal(resumeCommand({ sessionId: id, cwd: '/a b' }, "'/Users/me/.opencode/bin/opencode'"), `cd '/a b' && '/Users/me/.opencode/bin/opencode' -s ${id}`)
+  assert.equal(resumeCommand({ sessionId: id, cwd: '/tmp/x\u0015rm -rf ~' }, 'opencode'), null)
+  assert.equal(resumeCommand({ sessionId: id, cwd: 'relative' }, 'opencode'), null)
+  assert.equal(resumeCommand({ sessionId: id, cwd: null }, 'opencode'), null)
+  for (const bad of [`${id}; rm -rf ~`, '0f8b3c2a-1d4e-4f6a-9b7c-2e1d0a9f8b7c', `${id}\n`]) {
+    assert.equal(resumeCommand({ sessionId: bad, cwd: '/tmp' }, 'opencode'), null, bad)
+  }
+  assert.deepEqual([...opencode.actions], ['resume'])
+  assert.equal(opencode.multiClient, true)
+})
+
+test('live poller: a failed prompt check keeps "waiting"; a failing API backs off, then clears after 3 failures', async () => {
+  const { OpencodePoller, checkOrder, MAX_FAILURES } = await import('./providers/opencode/live.ts')
+  const a = 'ses_d9fcb6309ffexC8ezRy2S2oAWj'
+  let clock = 0
+  let api: 'ok' | 'down' = 'ok'
+  let perm: 'pending' | 'fail' | 'none' = 'pending'
+  const calls: string[] = []
+  const run = async (_bin: string, args: string[]) => {
+    const key = args.join(' ')
+    calls.push(key)
+    if (key === 'service status') return { ok: true, stdout: 'http://127.0.0.1:1\n', err: '' }
+    if (key.endsWith('/session/active')) return api === 'ok' ? { ok: true, stdout: JSON.stringify({ data: { [a]: { type: 'running' } } }), err: '' } : { ok: false, stdout: '', err: 'boom' }
+    if (key.endsWith('/permission')) {
+      if (perm === 'fail') return { ok: false, stdout: '', err: 'timeout' }
+      return { ok: true, stdout: JSON.stringify({ data: perm === 'pending' ? [{ sessionID: a, action: 'shell', resources: ['ls'] }] : [] }), err: '' }
+    }
+    return { ok: true, stdout: '{"data":[]}', err: '' }
+  }
+  const p = new OpencodePoller({ bin: () => ({ path: '/x/opencode', onPath: true }), rootOf: (id) => id, run, now: () => clock })
+  const status = async () => (await p.poll()).map((e) => [e.status, e.waitingFor])
+
+  assert.deepEqual(await status(), [['waiting', 'shell permission (ls)']])
+  perm = 'fail'
+  assert.deepEqual(await status(), [['waiting', 'shell permission (ls)']], 'a failed check keeps the prompt')
+  perm = 'none'
+  assert.deepEqual(await status(), [['busy', null]], 'an answered check clears it')
+
+  api = 'down'
+  for (let i = 1; i < MAX_FAILURES; i++) {
+    await assert.rejects(p.poll(), /boom/)
+    const n = calls.length
+    assert.deepEqual(await status(), [['busy', null]], 'backing off: last entries, no calls')
+    assert.equal(calls.length, n)
+    clock += 60_000
+  }
+  assert.deepEqual(await p.poll(), [], 'cleared after repeated failures')
+  clock += 60_000
+  api = 'ok'
+  assert.deepEqual(await status(), [['busy', null]], 'recovers')
+
+  // Service stopped, or no binary: nothing live, and nothing beyond the status call.
+  const stopped = new OpencodePoller({ bin: () => ({ path: '/x/opencode', onPath: true }), rootOf: (id) => id, now: () => 0,
+    run: async (_b, args) => { assert.deepEqual(args, ['service', 'status']); return { ok: true, stdout: 'stopped\n', err: '' } } })
+  assert.deepEqual(await stopped.poll(), [])
+  assert.deepEqual(await new OpencodePoller({ bin: () => null, rootOf: (id) => id, run: async () => assert.fail('no calls') }).poll(), [])
+
+  // Check order: previously waiting first, then top-level before subagents, then by id; capped.
+  const ids = ['ses_c0000000000000000000000003', 'ses_b0000000000000000000000002', 'ses_a0000000000000000000000001', 'ses_d0000000000000000000000004']
+  const tree = (id: string) => (id.startsWith('ses_b') ? 'ses_a0000000000000000000000001' : id)
+  assert.deepEqual(checkOrder(ids, new Set(['ses_d0000000000000000000000004']), tree, 3), [
+    'ses_d0000000000000000000000004', 'ses_a0000000000000000000000001', 'ses_c0000000000000000000000003',
+  ])
+})
+
+test('live: CLAUDE_MANAGER_OPENCODE_BIN overrides the lookup; empty turns opencode live status off', async () => {
+  const { findBinary } = await import('./providers/opencode/live.ts')
+  const has = (...paths: string[]) => (p: string) => paths.includes(p)
+  const all = has('/usr/bin/opencode', '/opt/oc', '/Users/me/.opencode/bin/opencode')
+  assert.equal(findBinary('/usr/bin', '/Users/me', all, ''), null)
+  assert.deepEqual(findBinary('/usr/bin', '/Users/me', all, '/opt/oc'), { path: '/opt/oc', onPath: false })
+  assert.equal(findBinary('/usr/bin', '/Users/me', all, '/missing'), null)
+  assert.equal(findBinary('/usr/bin', '/Users/me', all, 'relative'), null)
+})

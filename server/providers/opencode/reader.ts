@@ -89,6 +89,8 @@ export class OpencodeReader {
   /** Top-level session id -> change key of it and its children. */
   private sigs = new Map<string, string>()
   private subsOf = new Map<string, Set<string>>()
+  /** Session id (top-level or child) -> its top-level session id, as of the last read. */
+  private roots = new Map<string, string>()
   private timer: NodeJS.Timeout | null = null
   private busy = false
   private said = new Set<string>() // log lines already printed
@@ -106,6 +108,15 @@ export class OpencodeReader {
     await this.sync()
     this.timer = setInterval(() => void this.sync(), this.intervalMs)
     this.timer.unref()
+  }
+
+  /**
+   * The top-level session a session belongs to (itself, for a top-level one):
+   * the row its live state shows on. Null for a session not read yet, which
+   * would otherwise appear as a row of its own until the next read.
+   */
+  rootOf(id: string): string | null {
+    return this.roots.get(id) ?? null
   }
 
   stop() {
@@ -177,6 +188,7 @@ export class OpencodeReader {
     const groups = groupSessions(sessions)
 
     for (const id of [...this.sigs.keys()]) if (!groups.has(id)) this.removeRoot(id)
+    this.roots = new Map([...groups.values()].flatMap((g) => [g.root, ...g.children].map((c) => [c.id, g.root.id] as [string, string])))
 
     const sigOf = (g: Group) =>
       (sigs.get(SIG_BROKEN) ?? '') + [g.root, ...[...g.children].sort((a, b) => a.id.localeCompare(b.id))].map((s) => `${s.id}=${sigs.get(s.id) ?? ''}`).join('|')

@@ -226,6 +226,8 @@ The right action depends on the session's state, and one case is dangerous: the 
 | Live interactive, plain terminal | Show where it is, don't resume | Best effort: find the tty from `pid` and the owning terminal app and raise its window. Otherwise show "open in another terminal" with the tty. |
 | Any live session, user insists | Fork | `claude --resume <id> --fork-session` so the original is untouched. |
 
+**opencode exception.** opencode's terminal UI is, by default, a client of one shared background service, and only that service writes the session (verified: the UI process holds no database handle, only connections to the service, and a second UI on the same session shows and can answer the same pending prompt). So a second window on a live opencode session is a second client, not a second writer, and Resume (`cd <cwd> && opencode -s <id>`) is allowed while it's live (`Provider.multiClient`). Fork and Focus aren't offered for opencode. Gap: a UI started with `--standalone` runs a private server the service doesn't know about, so its session shows no live status and Resume can't detect it.
+
 ### Launching a terminal from a browser app
 
 A browser can't spawn processes, so the local server does it. Make the launcher pluggable and configured once:
@@ -383,7 +385,7 @@ The index is a second copy of your conversations, so treat it like the transcrip
 | Large transcripts | Hundreds of MB across many projects can make a cold scan slow. | Incremental index in SQLite, newest first, append-only reads, cap preview sizes. |
 | Polling cost | `claude agents --json` spawns a process every few seconds. | Poll only while a tab is open, back off when nothing changes, or replace with hooks. |
 | Launching terminals | A local endpoint that runs commands is an attack surface. | Localhost bind, token, Origin check, session-ID-only API (see the jump-in section). |
-| Double resume corrupting a transcript | Two writers to one file lose messages. | Never resume a live session. Offer focus or fork. |
+| Double resume corrupting a transcript | Two writers to one file lose messages. | Never resume a live Claude session. Offer focus or fork. opencode is the exception: its windows are clients of one writer (the background service), except `--standalone` ones, which can't be detected. |
 | Privacy | Transcripts contain code, prompts and possibly secrets. | Local only, no telemetry, no external calls. LLM summaries are opt-in and only for sessions you choose. |
 | Retention deletes history | Transcripts older than `cleanupPeriodDays` vanish. | Show the retention setting, warn on conflicts, optionally snapshot metadata into the app database. |
 | Environment differences | `CLAUDE_CONFIG_DIR`, Windows paths, multiple config dirs. | Make the config root a setting and support several roots. |

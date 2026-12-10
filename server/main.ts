@@ -1,7 +1,7 @@
 // claude-manager: a local dashboard of every Claude Code session on this machine.
 // One process, bound to 127.0.0.1. See docs/spec.md.
 
-import type { AppConfig, LaunchAction } from '../shared/types.ts'
+import type { AppConfig, LaunchAction, ProviderId } from '../shared/types.ts'
 import {
   APP_DIR, claudeRoots, ensureAppDir, HOST, loadConfig, loadToken, opencodeDataDir, opencodeModelsFile, PORT, readRetentionDays,
   sanitizeConfig, saveConfig,
@@ -11,8 +11,9 @@ import * as hooks from './hooks.ts'
 import { Indexer, REDACT_VERSION } from './indexer.ts'
 import { launch, openPath } from './launcher.ts'
 import { daemonStatus, ttyOf } from './live.ts'
-import { isSessionId, providers } from './providers/index.ts'
+import { isSessionId, type Provider, providers } from './providers/index.ts'
 import { claude } from './providers/claude.ts'
+import { setSessionTree } from './providers/opencode/provider.ts'
 import { ModelLimits, OpencodeReader } from './providers/opencode/reader.ts'
 import { Pricing } from './pricing.ts'
 import { search } from './search.ts'
@@ -55,40 +56,51 @@ const indexer = new Indexer(db, roots, {
 indexer.excludeDirs = config.excludeDirs
 indexer.searchToolOutput = config.searchToolOutput
 
-// opencode history, read-only from its own database (live status comes separately).
+// opencode history, read-only from its own database. Live status comes from its
+// provider's poll, which folds busy child sessions into their parent's row.
 const opencode = new OpencodeReader(opencodeDataDir(), {
   session: (i) => store.setSession(i),
   subagent: (i) => store.setSubagent(i),
   removed: (i) => store.removed(i.sessionId, i.agentId),
 }, new ModelLimits(opencodeModelsFile()))
+setSessionTree((id) => opencode.rootOf(id))
 
 // ---- live polling: only while a tab is open (or right after a hook event)
 
 let pollTimer: NodeJS.Timeout | null = null
-let polling = false
 const pollErrors = new Map<string, string>() // provider -> last error, logged once
+const inFlight = new Map<ProviderId, Promise<void>>()
 let lastPoll = 0
 let hookPollTimer: NodeJS.Timeout | null = null
 
-async function poll() {
-  if (polling) return
-  polling = true
-  try {
-    // Each provider separately: one tool failing keeps its last state and doesn't blank the others.
-    await Promise.all(providers.map(async (p) => {
-      try {
-        store.setLive(p.id, await p.poll(roots))
-        if (pollErrors.delete(p.id)) console.log(`[poll ${p.id}] recovered`)
-      } catch (e: any) {
-        if (pollErrors.get(p.id) !== e.message) console.error(`[poll ${p.id}]`, e.message)
-        pollErrors.set(p.id, e.message)
-      }
-    }))
-  } finally {
-    polling = false
-    lastPoll = Date.now()
-    store.flush()
-  }
+/** One provider's poll; a caller arriving while one is running waits for that one. */
+function pollOne(p: Provider): Promise<void> {
+  const running = inFlight.get(p.id)
+  if (running) return running
+  const run = (async () => {
+    try {
+      store.setLive(p.id, await p.poll(roots))
+      if (pollErrors.delete(p.id)) console.log(`[poll ${p.id}] recovered`)
+    } catch (e: any) {
+      if (pollErrors.get(p.id) !== e.message) console.error(`[poll ${p.id}]`, e.message)
+      pollErrors.set(p.id, e.message)
+    } finally {
+      inFlight.delete(p.id)
+      store.flush()
+    }
+  })()
+  inFlight.set(p.id, run)
+  return run
+}
+
+/**
+ * Each provider separately, with its own in-flight flag: one tool failing keeps
+ * its last state, and one being slow holds up neither the others nor callers
+ * that only need another provider (`only`).
+ */
+async function poll(only?: ProviderId) {
+  await Promise.all(providers.filter((p) => !only || p.id === only).map(pollOne))
+  if (!only) lastPoll = Date.now()
 }
 
 function schedulePoll(delay = config.pollMs) {
@@ -172,7 +184,9 @@ const server = createServer({ host: HOST, port: PORT, token, hookToken, dev }, {
   prState: (u) => prStates.state(u),
   exportRow: (id) => store.row(id) ?? null,
   launch: async (id, action: LaunchAction) => {
-    await poll() // decide on the freshest live state
+    const known = store.row(id)
+    if (!known) return null
+    await poll(known.provider) // decide on the freshest live state of this row's tool only
     const row = store.row(id)
     if (!row) return null
     return launch(row, action, config, roots)
@@ -250,9 +264,11 @@ server.listen(PORT, HOST, async () => {
   daemonTimer = setInterval(() => { if (store.clientCount > 0) void checkDaemon() }, 60_000)
 
   const t0 = Date.now()
+  // opencode's history first: its live entries are dropped for sessions the reader hasn't seen. Never throws.
+  await opencode.start()
   await poll()
-  // Both before `ready`, so the first load raises no alerts. opencode never throws here.
-  await Promise.all([indexer.start(), opencode.start()])
+  // Before `ready`, so the first load raises no alerts.
+  await indexer.start()
   // Linked worktrees, for the worktree chip on session rows.
   const refreshWorktrees = () => worktrees.linked().then((l) => store.setWorktrees(l)).catch((e) => console.error('[worktrees]', e))
   void refreshWorktrees()

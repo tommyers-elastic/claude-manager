@@ -24,6 +24,15 @@ export interface Provider {
   readonly id: ProviderId
   /** Product name, for messages ("<name> reports it as active"). */
   readonly name: string
+  /** The launch actions this tool supports from here; the others are refused with a message. */
+  readonly actions: ReadonlySet<LaunchAction>
+  /**
+   * Can a live session be opened in another window? True only when the tool's
+   * windows are clients of one process that alone writes the session
+   * (opencode's background service). False: two windows would be two writers
+   * on one transcript (Claude), so a live session is never plainly resumed.
+   */
+  readonly multiClient: boolean
   /** Live sessions across the config roots, each tagged with this provider. Throws when the tool can't be asked. */
   poll(roots: string[]): Promise<LiveEntry[]>
   /**

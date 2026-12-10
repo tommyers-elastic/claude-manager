@@ -16,6 +16,8 @@ function envPrefix(row: SessionRow, defaultRoot: string): string | null {
 export const claude: Provider = {
   id: 'claude',
   name: 'Claude Code',
+  actions: new Set(['resume', 'fork', 'focus', 'attach']),
+  multiClient: false,
 
   // The CLI reads one config root; with several, ask each.
   poll: async (roots) => (roots.length > 1 ? (await Promise.all(roots.map((r) => pollAgents(r)))).flat() : pollAgents()),

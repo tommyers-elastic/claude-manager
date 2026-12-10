@@ -1,7 +1,7 @@
 import type { JSX } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
 import type { Cost, SessionRow } from '../../../shared/types.ts'
-import { isBackground, isLiveInteractive, primaryLabel, primaryLaunch, runLaunch, safeHttpUrl, setMeta } from '../actions.ts'
+import { blocksResume, caps, isBackground, isLiveInteractive, primaryLabel, primaryLaunch, runLaunch, safeHttpUrl, setMeta } from '../actions.ts'
 import {
   STATUS_LABEL,
   bytes,
@@ -264,6 +264,12 @@ export function TitleMeta({ r, noRepo }: { r: SessionRow; noRepo?: boolean }) {
 
 function RowActions({ r }: { r: SessionRow }) {
   const live = isLiveInteractive(r)
+  const c = caps(r)
+  const title = blocksResume(r)
+    ? 'Focus its terminal or fork it'
+    : live
+      ? `Open another window on it: ${c.name} windows share the session (r)`
+      : 'Resume in a new terminal (r)'
   return (
     <span class="row-actions">
       <button
@@ -273,11 +279,11 @@ function RowActions({ r }: { r: SessionRow }) {
           e.stopPropagation()
           primaryLaunch(r)
         }}
-        title={live ? 'Focus its terminal or fork it' : 'Resume in a new terminal (r)'}
+        title={title}
       >
         {primaryLabel(r)}
       </button>
-      {(live || isBackground(r)) && (
+      {(live || isBackground(r)) && c.fork && (
         <button
           class="btn small"
           tabIndex={-1}

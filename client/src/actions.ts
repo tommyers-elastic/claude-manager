@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals'
-import type { LaunchAction, SessionRow } from '../../shared/types.ts'
+import type { LaunchAction, ProviderId, SessionRow } from '../../shared/types.ts'
 import { api, copyText } from './api.ts'
 import { totalTokens } from './format.ts'
 import { meta, showToast, upsertRows } from './store.ts'
@@ -7,14 +7,30 @@ import { meta, showToast, upsertRows } from './store.ts'
 /** A pending launch that needs the user's confirmation (live sessions). */
 export const launchConfirm = signal<{ row: SessionRow; tty: string | null } | null>(null)
 
-/** Any session with a live process: never offered a plain resume, whatever its kind. */
+/**
+ * What each tool supports from here (mirrors server/providers: `actions`,
+ * `multiClient`). opencode windows are clients of one shared service, so a
+ * live opencode session can be opened again; it has no transcript file, fork
+ * or focus here.
+ */
+const CAPS: Record<ProviderId, { fork: boolean; focus: boolean; transcript: boolean; multiClient: boolean; name: string }> = {
+  claude: { fork: true, focus: true, transcript: true, multiClient: false, name: 'Claude Code' },
+  opencode: { fork: false, focus: false, transcript: false, multiClient: true, name: 'opencode' },
+}
+export const caps = (r: SessionRow) => CAPS[r.provider] ?? CAPS.claude
+
+/** Any session with a live process. */
 export const isLiveInteractive = (r: SessionRow) => r.liveStatus != null
+/** Live, and a second window would be a second writer: never offered a plain resume, whatever its kind. */
+export const blocksResume = (r: SessionRow) => isLiveInteractive(r) && !caps(r).multiClient
 export const isBackground = (r: SessionRow) => r.kind === 'background' || r.bgState != null
 
 export function resumeCommand(r: SessionRow): string {
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
+  const cd = r.cwd ? `cd ${q(r.cwd)} && ` : ''
+  if (r.provider === 'opencode') return `${cd}opencode -s ${q(r.sessionId)}`
   if (isBackground(r) && r.bgId) return `claude attach ${q(r.bgId)}`
-  return `${r.cwd ? `cd ${q(r.cwd)} && ` : ''}claude --resume ${q(r.sessionId)}`
+  return `${cd}claude --resume ${q(r.sessionId)}`
 }
 
 export async function runLaunch(r: SessionRow, action: LaunchAction) {
@@ -27,15 +43,15 @@ export async function runLaunch(r: SessionRow, action: LaunchAction) {
 }
 
 /**
- * The primary "jump in" action. Never resumes a live interactive session:
- * that would make two processes write one transcript.
+ * The primary "jump in" action. Never resumes a live interactive session of a
+ * tool where that would make two processes write one transcript.
  */
 export function primaryLaunch(r: SessionRow, tty: string | null = null) {
   if (isBackground(r) && r.bgId && (r.liveStatus != null || r.bgState != null)) {
     void runLaunch(r, 'attach')
     return
   }
-  if (isLiveInteractive(r)) {
+  if (blocksResume(r)) {
     launchConfirm.value = { row: r, tty }
     return
   }
@@ -48,7 +64,7 @@ export function primaryLaunch(r: SessionRow, tty: string | null = null) {
 
 export function primaryLabel(r: SessionRow): string {
   if (isBackground(r) && r.bgId && (r.liveStatus != null || r.bgState != null)) return 'Attach'
-  if (isLiveInteractive(r)) return 'Open…'
+  if (blocksResume(r)) return 'Open…'
   return 'Resume'
 }
 
