@@ -10,6 +10,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { APP_DIR, writePrivate } from './config.ts'
+import { UUID_RE } from './providers/ids.ts'
 
 /** Lifecycle, notification and compaction events. Tool events stay off: they fire on every call. */
 export const HOOK_EVENTS = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'Stop', 'Notification', 'PreCompact', 'SubagentStop'] as const
@@ -166,7 +167,7 @@ export function parseHookEvent(body: unknown): { sessionId: string; event: strin
   const b = body as Record<string, unknown>
   const sid = typeof b.session_id === 'string' ? b.session_id : null
   const event = typeof b.hook_event_name === 'string' ? b.hook_event_name.slice(0, 64) : null
-  if (!sid || !event || !/^[0-9a-f-]{36}$/.test(sid)) return null
+  if (!sid || !event || !UUID_RE.test(sid)) return null
   const s = (k: string) => (typeof b[k] === 'string' ? (b[k] as string) : null)
   const detail =
     event === 'Notification' ? [s('notification_type'), s('message')].filter(Boolean).join(': ')

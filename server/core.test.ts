@@ -195,6 +195,52 @@ test('paths with control characters are refused for terminal commands', async ()
   assert.ok(!SAFE_PATH.test('relative/path'))
 })
 
+test('session ids are strict per provider: they reach terminal commands unquoted', async () => {
+  const { isSessionId, providerOf } = await import('./providers/ids.ts')
+  const { buildCommand } = await import('./launcher.ts')
+  const uuid = '0f8b3c2a-1d4e-4f6a-9b7c-2e1d0a9f8b7c'
+  const ses = 'ses_2b67e6e11ffeMGAKLpygqkKo5t'
+  assert.equal(providerOf(uuid), 'claude')
+  assert.equal(providerOf(ses), 'opencode')
+  for (const bad of [
+    uuid.toUpperCase(), `${uuid}\n`, ` ${uuid}`, `${uuid};rm -rf ~`, uuid.slice(0, 35), '-'.repeat(36),
+    'ses_', 'ses_short', `${ses}'`, `${ses} x`, `${ses}\n`, `ses_${'a'.repeat(65)}`, 'ses_ab-cd_efgh', 'SES_abcdefgh', '../ses_abcdefgh',
+    '', null, undefined, 42, { toString: () => uuid },
+  ]) {
+    assert.equal(providerOf(bad), null, JSON.stringify(String(bad)))
+    assert.equal(isSessionId(bad), false)
+  }
+  // A row whose id doesn't belong to its own provider gets no command at all.
+  const row = (sessionId: string, provider: 'claude' | 'opencode') => ({ sessionId, provider, cwd: '/tmp', configRoot: '/r' } as any)
+  assert.equal(buildCommand(row(uuid, 'claude'), 'resume', '/r'), `cd '/tmp' && claude --resume ${uuid}`)
+  assert.equal(buildCommand(row(ses, 'claude'), 'resume', '/r'), null)
+  assert.equal(buildCommand(row(uuid, 'opencode'), 'resume', '/r'), null)
+  assert.equal(buildCommand(row(ses, 'opencode'), 'resume', '/r'), null) // no opencode provider yet
+})
+
+test('hook events need a real UUID session id', async () => {
+  const { parseHookEvent } = await import('./hooks.ts')
+  const ok = parseHookEvent({ session_id: '0f8b3c2a-1d4e-4f6a-9b7c-2e1d0a9f8b7c', hook_event_name: 'Stop' })
+  assert.equal(ok?.event, 'Stop')
+  for (const sid of ['-'.repeat(36), 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa-', 'ses_2b67e6e11ffeMGAKLpygqkKo5t']) {
+    assert.equal(parseHookEvent({ session_id: sid, hook_event_name: 'Stop' }), null, sid)
+  }
+})
+
+test('a live entry in any config root blocks a plain resume, even after a stale one', async () => {
+  const { liveReason } = await import('./launcher.ts')
+  const id = '0f8b3c2a-1d4e-4f6a-9b7c-2e1d0a9f8b7c'
+  const e = (pid: number | null, status: 'busy' | null) => ({
+    sessionId: id, provider: 'claude' as const, pid, cwd: null, kind: null, startedAt: null, name: null, status,
+    waitingFor: null, bgId: null, bgState: null,
+  })
+  const alive = (pid: number) => pid === 2
+  assert.equal(liveReason([e(1, null), e(2, null)], id, 'Claude Code', alive), 'it is running (pid 2)')
+  assert.equal(liveReason([e(1, null), e(null, 'busy')], id, 'Claude Code', alive), 'Claude Code reports it as active')
+  assert.equal(liveReason([e(1, null)], id, 'Claude Code', alive), null)
+  assert.equal(liveReason([e(2, null)], 'other', 'Claude Code', alive), null)
+})
+
 test('PR links that are not https are dropped (they become hrefs in the UI)', () => {
   const acc = newSessionAcc('s')
   applyEntry(acc, { type: 'pr-link', prNumber: 1, prUrl: 'javascript:alert(1)', prRepository: 'x/y' })

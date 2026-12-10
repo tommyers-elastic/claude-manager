@@ -7,9 +7,11 @@ import {
 } from './config.ts'
 import { Db } from './db.ts'
 import * as hooks from './hooks.ts'
-import { Indexer, REDACT_VERSION, UUID_RE } from './indexer.ts'
+import { Indexer, REDACT_VERSION } from './indexer.ts'
 import { launch, openPath } from './launcher.ts'
-import { claudeVersion, daemonStatus, pollAgents, ttyOf } from './live.ts'
+import { daemonStatus, ttyOf } from './live.ts'
+import { isSessionId, providers } from './providers/index.ts'
+import { claude } from './providers/claude.ts'
 import { Pricing } from './pricing.ts'
 import { search } from './search.ts'
 import { Store } from './store.ts'
@@ -55,7 +57,7 @@ indexer.searchToolOutput = config.searchToolOutput
 
 let pollTimer: NodeJS.Timeout | null = null
 let polling = false
-let pollError: string | null = null
+const pollErrors = new Map<string, string>() // provider -> last error, logged once
 let lastPoll = 0
 let hookPollTimer: NodeJS.Timeout | null = null
 
@@ -63,12 +65,16 @@ async function poll() {
   if (polling) return
   polling = true
   try {
-    // The CLI reads one config root; with several, ask each.
-    const live = roots.length > 1 ? (await Promise.all(roots.map((r) => pollAgents(r)))).flat() : await pollAgents()
-    store.setLive(live)
-    if (pollError) { pollError = null; console.log('[poll] recovered') }
-  } catch (e: any) {
-    if (pollError !== e.message) console.error('[poll]', (pollError = e.message))
+    // Each provider separately: one tool failing keeps its last state and doesn't blank the others.
+    await Promise.all(providers.map(async (p) => {
+      try {
+        store.setLive(p.id, await p.poll(roots))
+        if (pollErrors.delete(p.id)) console.log(`[poll ${p.id}] recovered`)
+      } catch (e: any) {
+        if (pollErrors.get(p.id) !== e.message) console.error(`[poll ${p.id}]`, e.message)
+        pollErrors.set(p.id, e.message)
+      }
+    }))
   } finally {
     polling = false
     lastPoll = Date.now()
@@ -138,7 +144,7 @@ const server = createServer({ host: HOST, port: PORT, token, hookToken, dev }, {
   },
   bulkMeta: (body) => {
     const ids = body.sessionIds
-    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((x) => typeof x === 'string' && UUID_RE.test(x))) return null
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every(isSessionId)) return null
     const patch: Record<string, unknown> = {}
     if (typeof body.archived === 'boolean') patch.archived = body.archived
     if (typeof body.pinned === 'boolean') patch.pinned = body.pinned
@@ -229,7 +235,7 @@ server.listen(PORT, HOST, async () => {
     execFile('open', [url], () => {})
   }
 
-  claudeVersion().then((v) => { store.meta.claudeVersion = v; store.emitMeta() })
+  claude.version().then((v) => { store.meta.claudeVersion = v; store.emitMeta() })
   void checkDaemon()
   daemonTimer = setInterval(() => { if (store.clientCount > 0) void checkDaemon() }, 60_000)
 

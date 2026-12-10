@@ -16,6 +16,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AppConfig, LaunchAction, SessionRow } from '../shared/types.ts'
 import { exportFilename, exportMarkdown } from './export.ts'
+import { isSessionId } from './providers/ids.ts'
 
 const CLIENT_DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../client/dist')
 const COOKIE = 'cm_session'
@@ -209,8 +210,9 @@ export function createServer(opts: ServerOptions, h: Handlers): http.Server {
         const r = h.bulkMeta((await readBody(req, 256 * 1024)) as Record<string, unknown>)
         return r ? send(res, 200, r) : send(res, 400, { error: 'bad request' })
       }
-      const ex = /^\/api\/session\/([0-9a-f-]{36})\/export\.md$/.exec(p)
-      if (ex && method === 'GET') {
+      // Ids are matched loosely here and then checked strictly against every provider's shape.
+      const ex = /^\/api\/session\/([\w-]{1,80})\/export\.md$/.exec(p)
+      if (ex && method === 'GET' && isSessionId(ex[1])) {
         const row = h.exportRow(ex[1])
         if (!row) return send(res, 404, { error: 'unknown session' })
         if (!fs.existsSync(row.transcriptPath)) return send(res, 404, { error: 'transcript no longer exists' })
@@ -234,8 +236,8 @@ export function createServer(opts: ServerOptions, h: Handlers): http.Server {
       if (method === 'GET' && p === '/api/hooks') return send(res, 200, h.hooksStatus())
       if (method === 'POST' && (p === '/api/hooks/install' || p === '/api/hooks/uninstall')) return send(res, 200, h.hooksApply(p.endsWith('/install')))
 
-      const m = /^\/api\/session\/([0-9a-f-]{36})(?:\/(meta|launch|open))?$/.exec(p)
-      if (m) {
+      const m = /^\/api\/session\/([\w-]{1,80})(?:\/(meta|launch|open))?$/.exec(p)
+      if (m && isSessionId(m[1])) {
         const [, id, action] = m
         if (!action && method === 'GET') {
           const d = await h.detail(id)

@@ -5,22 +5,26 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type {
-  AppConfig, Compaction, Context, DerivedStatus, Meta, PeekMessage, ServerEvent, SessionDetail, SessionRow,
+  AppConfig, Compaction, Context, DerivedStatus, Meta, PeekMessage, ProviderId, ServerEvent, SessionDetail, SessionRow,
   SessionPr, Subagent, SubagentCounts, SessionWorktree, SubagentStatus, TokenTotals, UsageBucket, UsageReport,
 } from '../shared/types.ts'
 import type { SubagentMeta } from './indexer.ts'
-import type { LiveEntry } from './live.ts'
+import type { LiveEntry } from './providers/types.ts'
 import { addTokens, emptyTokens, localDay, peekEntries, totalTokens, type SessionAcc, type SubagentAcc } from './parse.ts'
 import { Pricing, sessionCost } from './pricing.ts'
 import type { UserMeta } from './db.ts'
 import { claudeRoots } from './config.ts'
 import { COMPACT_BUFFER, readWindows, type Windows } from './window.ts'
+import { providerFor, providerOf } from './providers/index.ts'
+
+export { shellQuote } from './shell.ts' // its old home; worktrees.ts and tests import it from here
 
 interface SubState { acc: SubagentAcc; meta: SubagentMeta | null; mtimeMs: number; path: string }
 interface HookEvent { event: string; at: string; detail?: string }
 
 interface SessionState {
   sessionId: string
+  provider: ProviderId
   root: string | null
   projectDir: string | null
   path: string | null
@@ -70,17 +74,32 @@ export class Store {
 
   // ---- inputs
 
-  private state(sessionId: string): SessionState {
+  /** Null for an id no provider recognises: callers drop the input. */
+  private state(sessionId: string): SessionState | null {
     let s = this.sessions.get(sessionId)
     if (!s) {
-      s = { sessionId, root: null, projectDir: null, path: null, size: 0, mtimeMs: 0, acc: null, subs: new Map(), live: null, hooks: [] }
+      // Id shapes are disjoint per provider (providers/ids.ts), so one map keyed by id holds them all.
+      const provider = providerOf(sessionId)
+      if (!provider) return null
+      s = { sessionId, provider, root: null, projectDir: null, path: null, size: 0, mtimeMs: 0, acc: null, subs: new Map(), live: null, hooks: [] }
       this.sessions.set(sessionId, s)
     }
     return s
   }
 
+  /**
+   * Ingestion seam. Every provider hands the Store a session as a SessionAcc
+   * (the normalised per-session record: labels, timestamps, tokens by model,
+   * context, cost record). Claude's indexer builds one by parsing JSONL;
+   * opencode will build one from its database rows and call this too, with
+   * `path` naming what to read for the drawer's recent messages. The provider
+   * itself comes from the id's shape. Still Claude-only beyond this point:
+   * costState (Claude's cost record; opencode's precomputed cost will need its
+   * own field here), subagents via setSubagent, and readTail in detail().
+   */
   setSession(i: { sessionId: string; root: string; projectDir: string; path: string; size: number; mtimeMs: number; acc: SessionAcc }) {
     const s = this.state(i.sessionId)
+    if (!s) return
     Object.assign(s, { root: i.root, projectDir: i.projectDir, path: i.path, size: i.size, mtimeMs: i.mtimeMs, acc: i.acc })
     const cs = i.acc.costState
     if (cs) for (const [m, u] of Object.entries(cs.modelUsage)) this.pricing.addSample(m, u.tokens, u.costUSD)
@@ -89,6 +108,7 @@ export class Store {
 
   setSubagent(i: { sessionId: string; agentId: string; path: string; mtimeMs: number; acc: SubagentAcc; meta: SubagentMeta | null }) {
     const s = this.state(i.sessionId)
+    if (!s) return
     s.subs.set(i.agentId, { acc: i.acc, meta: i.meta, mtimeMs: i.mtimeMs, path: i.path })
     this.touch(i.sessionId)
   }
@@ -109,11 +129,13 @@ export class Store {
     this.touch(sessionId)
   }
 
-  setLive(entries: LiveEntry[]) {
+  /** One provider's live sessions; only that provider's entries are cleared when absent. */
+  setLive(provider: ProviderId, entries: LiveEntry[]) {
     const seen = new Set<string>()
     for (const e of entries) {
       seen.add(e.sessionId)
       const s = this.state(e.sessionId)
+      if (!s) continue
       const prev = s.live
       s.live = e
       if (this.ready && this.config.notifyNeedsYou && e.status === 'waiting' && prev?.status !== 'waiting') {
@@ -122,7 +144,7 @@ export class Store {
       if (JSON.stringify(prev) !== JSON.stringify(e)) this.touch(e.sessionId)
     }
     for (const s of this.sessions.values()) {
-      if (s.live && !seen.has(s.sessionId)) {
+      if (s.live?.provider === provider && !seen.has(s.sessionId)) {
         s.live = null
         if (!s.acc && s.subs.size === 0) this.removed(s.sessionId, null)
         else this.touch(s.sessionId)
@@ -132,6 +154,7 @@ export class Store {
 
   addHookEvent(sessionId: string, ev: HookEvent) {
     const s = this.state(sessionId)
+    if (!s) return
     s.hooks.push(ev)
     if (s.hooks.length > 50) s.hooks.splice(0, s.hooks.length - 50)
     this.touch(sessionId)
@@ -419,6 +442,7 @@ export class Store {
     const hookFresh = s.hooks.length > 0 && Date.now() - Date.parse(s.hooks.at(-1)!.at) < HOOK_FRESH_MS
     return {
       sessionId: s.sessionId,
+      provider: s.provider,
       configRoot: s.root ?? '',
       projectDir: s.projectDir ?? '',
       transcriptPath: s.path ?? '',
@@ -503,7 +527,7 @@ export class Store {
       filesTouched: [...(acc?.filesTouched ?? [])].reverse(),
       lastTool: acc?.lastTool ?? null,
       recent: s.path ? readTail(s.path, 40) : [],
-      resumeCommand: resumeCommand(row),
+      resumeCommand: providerFor(row.provider)?.displayCommand(row) ?? '',
       tty,
       hookEvents: [...s.hooks].reverse(),
     }
@@ -623,15 +647,6 @@ export class Store {
 
   liveOf(sessionId: string): LiveEntry | null { return this.sessions.get(sessionId)?.live ?? null }
   row(sessionId: string): SessionRow | undefined { return this.rows.get(sessionId) }
-}
-
-export function shellQuote(s: string): string {
-  return `'${s.replace(/'/g, `'\\''`)}'`
-}
-
-export function resumeCommand(row: Pick<SessionRow, 'cwd' | 'sessionId'>): string {
-  const cd = row.cwd ? `cd ${shellQuote(row.cwd)} && ` : ''
-  return `${cd}claude --resume ${row.sessionId}`
 }
 
 /** Read the last ~512KB of a transcript and render recent messages. */

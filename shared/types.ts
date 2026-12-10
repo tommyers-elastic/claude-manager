@@ -1,6 +1,9 @@
 // Contract between the server and the browser. Plain data only: everything here
 // is JSON-serialisable and travels over /api and the SSE stream.
 
+/** The coding agent a session belongs to. Its id shape says which (server/providers/ids.ts). */
+export type ProviderId = 'claude' | 'opencode'
+
 export type LiveStatus = 'busy' | 'waiting' | 'idle'
 export type BgState = 'working' | 'blocked' | 'done' | 'failed' | 'stopped'
 
@@ -104,6 +107,7 @@ export interface PrState {
 /** A row in the list. Kept small: the drawer fetches SessionDetail on demand. */
 export interface SessionRow {
   sessionId: string
+  provider: ProviderId
   configRoot: string
   projectDir: string
   transcriptPath: string
@@ -248,6 +252,7 @@ export type ServerEvent =
 
 export interface SearchHit {
   sessionId: string
+  provider: ProviderId
   label: string
   cwd: string | null
   hits: number
@@ -257,6 +262,7 @@ export interface SearchHit {
 export type LaunchAction = 'resume' | 'fork' | 'attach' | 'focus'
 
 export interface LaunchResult {
+  provider: ProviderId
   ok: boolean
   /** What happened, or why not. Shown to the user verbatim. */
   message: string
