@@ -297,11 +297,13 @@ export interface UsageReport {
   /** Every day in the range, oldest first, zero-filled. */
   byDay: (UsageBucket & { day: string })[]
   /** Sorted by tokens, descending. */
-  byModel: (UsageBucket & { model: string })[]
+  byModel: (UsageBucket & { model: string; provider: ProviderId })[]
   /** Grouped by working directory, sorted by usd then tokens, descending. */
   byProject: (UsageBucket & { cwd: string | null; sessions: number })[]
   /** Top sessions in the range by estimated cost (tokens when unpriced). */
   heaviest: (UsageBucket & { sessionId: string; label: string; cwd: string | null })[]
+  /** One entry per tool with usage in the range, sorted by tokens, descending. */
+  byProvider: (UsageBucket & { provider: ProviderId; sessions: number })[]
   /** Claude Code deletes transcripts after its retention period; nothing before this is counted. */
   oldestTranscriptAt: string | null
 }

@@ -13,6 +13,7 @@ import { parseQuery } from './search.ts'
 import { findWindows, settingsWindow } from './window.ts'
 import { hasOneMillion, limitKey, shellQuote, trendOf } from './store.ts'
 import { redact } from './indexer.ts'
+import { hasFullTextTerm, modelFamily, modelTitle, shortModel, splitModel } from '../client/src/format.ts'
 
 const asst = (id: string, at: string, usage: Record<string, unknown>, content: unknown[] = [{ type: 'text', text: 'hi' }]) => ({
   type: 'assistant', timestamp: at, message: { id, model: 'claude-opus-5-5', usage, content },
@@ -344,4 +345,38 @@ test('auto-compact windows are found by shape, not by flag name', () => {
   assert.equal(settingsWindow({ autoCompactWindow: 250000 }, 'claude-a'), 250000)
   assert.equal(settingsWindow({ modelSettings: { 'claude-a': { autoCompactWindow: 300000 } }, autoCompactWindow: 250000 }, 'claude-a'), 300000)
   assert.equal(settingsWindow({ autoCompactWindow: 'auto' }, 'claude-a'), null)
+})
+
+test('model display: Claude ids whole, opencode ids split into provider and last segment', () => {
+  const claude = (m: string) => [shortModel(m), modelFamily(m), modelTitle(m)]
+  assert.deepEqual(claude('claude-opus-5-5'), ['Opus 5.5', 'opus', 'claude-opus-5-5'])
+  assert.deepEqual(claude('claude-sonnet-4-5[1m]'), ['Sonnet 4.5 1M', 'sonnet', 'claude-sonnet-4-5[1m]'])
+  assert.deepEqual(claude('claude-opus-4-5@20251101'), ['Opus 4.5', 'opus', 'claude-opus-4-5@20251101'])
+  // A trailing date is not a minor version.
+  assert.equal(shortModel('claude-sonnet-4-20250514'), 'Sonnet 4')
+  assert.equal(shortModel('claude-haiku-4-5-20251001'), 'Haiku 4.5')
+  // Bedrock and Vertex forms on a Claude row are shown whole, never split on '/'.
+  assert.deepEqual(claude('us.anthropic.claude-opus-4-5-v1:0'), ['us.anthropic.claude-opus-4-5-v1:0', 'other', 'us.anthropic.claude-opus-4-5-v1:0'])
+  const arn = 'arn:aws:bedrock:us-east-1:123:application-inference-profile/abc'
+  assert.deepEqual(claude(arn), [arn, 'other', arn])
+  const vertex = 'projects/p/locations/us-east5/publishers/anthropic/models/claude-opus-4-5'
+  assert.deepEqual(splitModel(vertex, 'claude'), { provider: null, id: vertex })
+  assert.equal(shortModel(vertex, 'claude'), vertex)
+  assert.equal(shortModel('a/b/c'), 'a/b/c')
+  assert.equal(shortModel(''), '—')
+  assert.equal(shortModel(null), '—')
+
+  const oc = (m: string) => [shortModel(m, 'opencode'), modelFamily(m, 'opencode'), modelTitle(m, 'opencode')]
+  assert.deepEqual(oc('opencode/big-pickle'), ['big-pickle', 'other', 'opencode/big-pickle\nProvider: opencode'])
+  assert.deepEqual(oc('openai/gpt-5.2-codex'), ['gpt-5.2-codex', 'other', 'openai/gpt-5.2-codex\nProvider: openai'])
+  assert.deepEqual(oc('anthropic/claude-opus-4-5'), ['Opus 4.5', 'opus', 'anthropic/claude-opus-4-5\nProvider: anthropic'])
+  assert.deepEqual(oc('openrouter/anthropic/claude-sonnet-4.5'), ['Sonnet 4.5', 'sonnet', 'openrouter/anthropic/claude-sonnet-4.5\nProvider: openrouter'])
+  assert.deepEqual(splitModel('a/b/c', 'opencode'), { provider: 'a', id: 'c' })
+  assert.deepEqual(splitModel('big-pickle', 'opencode'), { provider: null, id: 'big-pickle' })
+  assert.equal(shortModel('', 'opencode'), '—')
+})
+
+test('hasFullTextTerm agrees with the server query parser', () => {
+  for (const q of ['hello', 'dir:kibana', 'dir:kibana branch:main', 'dir:x hello', '"exact phrase"', '""', 'file:a.ts', 'foo:bar', 'model:opus role:user', '  '])
+    assert.equal(hasFullTextTerm(q), parseQuery(q).fts !== '', q)
 })

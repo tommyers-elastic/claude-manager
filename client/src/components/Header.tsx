@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import type { AppConfig, SessionRow } from '../../../shared/types.ts'
 import { bulkMeta, exportRows } from '../actions.ts'
 import { api } from '../api.ts'
-import { STATUS_LABEL, shortModel } from '../format.ts'
+import { PROVIDER_LABEL, STATUS_LABEL, hasFullTextTerm } from '../format.ts'
 import {
   allDirs,
   allModels,
@@ -19,7 +19,11 @@ import {
   kindFilter,
   meta,
   modelFilter,
+  modelLabels,
+  multiProvider,
   notifyPermission,
+  providerFilter,
+  providersPresent,
   requestNotifyPermission,
   rows,
   searchError,
@@ -183,8 +187,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <legend>Hooks</legend>
         <p class="small muted">
           {meta.value?.hooksInstalled
-            ? 'Installed: sessions report events to this app instantly.'
-            : 'Not installed: status comes from polling every few seconds.'}
+            ? 'Installed: Claude Code sessions report events to this app instantly.'
+            : 'Not installed: Claude Code status comes from polling every few seconds.'}
         </p>
         <button class="btn" onClick={() => (hooksModal.value = true)}>
           {meta.value?.hooksInstalled ? 'Review or remove hooks…' : 'Install hooks…'}
@@ -262,7 +266,8 @@ function usePopover() {
 
 function FilterButton() {
   const { open, setOpen, anchor } = usePopover()
-  const n = (kindFilter.value ? 1 : 0) + (modelFilter.value ? 1 : 0)
+  const n = (kindFilter.value ? 1 : 0) + (modelFilter.value ? 1 : 0) + (providerFilter.value ? 1 : 0)
+  const modelOptions = allModels.value.map((x) => ({ value: x, label: modelLabels.value.get(x) ?? x }))
   return (
     <div class="popover-anchor" ref={anchor}>
       <button class={`btn ghost${n ? ' active' : ''}`} aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -270,6 +275,16 @@ function FilterButton() {
       </button>
       {open && (
         <div class="popover" role="dialog" aria-label="Filter sessions">
+          {(multiProvider.value || providerFilter.value) && (
+            <Menu
+              label="Tool"
+              value={providerFilter.value}
+              options={[...new Set([...providersPresent.value, ...(providerFilter.value ? [providerFilter.value] : [])])]
+                .sort()
+                .map((p) => ({ value: p, label: PROVIDER_LABEL[p] ?? p }))}
+              onChange={(v) => (providerFilter.value = v)}
+            />
+          )}
           <Menu
             label="Kind"
             value={kindFilter.value}
@@ -282,7 +297,7 @@ function FilterButton() {
           <Menu
             label="Model"
             value={modelFilter.value}
-            options={allModels.value.map((x) => ({ value: x, label: shortModel(x) }))}
+            options={modelOptions}
             onChange={(v) => (modelFilter.value = v)}
           />
           <Menu
@@ -463,7 +478,7 @@ function SearchBox() {
           <button type="submit" onMouseDown={(e) => e.preventDefault()} onClick={submit}>
             <IconSearch />
             <span>
-              Search transcripts for <span class="q">“{q}”</span>
+              Search {providersPresent.value.has('opencode') && hasFullTextTerm(q) ? 'Claude Code transcripts' : 'transcripts'} for <span class="q">“{q}”</span>
             </span>
             <kbd>↵</kbd>
           </button>
@@ -496,7 +511,9 @@ function ActiveChips() {
     out.push(<Chip key="w" k="Worktree" v={name} onClear={() => (worktreeFilter.value = '')} />)
   }
   if (kindFilter.value) out.push(<Chip key="k" k="Kind" v={kindFilter.value} onClear={() => (kindFilter.value = '')} />)
-  if (modelFilter.value) out.push(<Chip key="m" k="Model" v={shortModel(modelFilter.value)} onClear={() => (modelFilter.value = '')} />)
+  if (providerFilter.value)
+    out.push(<Chip key="p" k="Tool" v={PROVIDER_LABEL[providerFilter.value] ?? providerFilter.value} onClear={() => (providerFilter.value = '')} />)
+  if (modelFilter.value) out.push(<Chip key="m" k="Model" v={modelLabels.value.get(modelFilter.value) ?? modelFilter.value} onClear={() => (modelFilter.value = '')} />)
   if (!out.length) return null
   return (
     <div class="chips">

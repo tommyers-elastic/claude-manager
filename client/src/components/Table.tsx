@@ -1,6 +1,6 @@
 import type { JSX } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
-import type { Cost, SessionRow } from '../../../shared/types.ts'
+import type { Cost, ProviderId, SessionRow } from '../../../shared/types.ts'
 import { blocksResume, caps, isBackground, isLiveInteractive, primaryLabel, primaryLaunch, runLaunch, safeHttpUrl, setMeta } from '../actions.ts'
 import {
   STATUS_LABEL,
@@ -10,6 +10,7 @@ import {
   duration,
   exactTime,
   modelFamily,
+  modelTitle,
   plainLine,
   relTime,
   shortModel,
@@ -186,11 +187,21 @@ export function SubagentCell({ r }: { r: SessionRow }) {
   )
 }
 
-export function ModelName({ model }: { model: string | null }) {
+export function ModelName({ model, provider }: { model: string | null; provider?: ProviderId }) {
   if (!model) return <span class="faint">—</span>
   return (
-    <span class={`model m-${modelFamily(model)}`} title={model}>
-      {shortModel(model)}
+    <span class={`model m-${modelFamily(model, provider)}`} title={modelTitle(model, provider)}>
+      {shortModel(model, provider)}
+    </span>
+  )
+}
+
+/** Marks sessions from a tool other than Claude Code (the default, so unmarked). */
+export function ProviderBadge({ r }: { r: SessionRow }) {
+  if (r.provider === 'claude') return null
+  return (
+    <span class="tag provider" title={`An ${r.provider} session. Fork, Focus, transcript view and full-text search are Claude Code only.`}>
+      {r.provider}
     </span>
   )
 }
@@ -325,6 +336,7 @@ function TitleCell({ r }: { r: SessionRow }) {
               coordinator
             </span>
           )}
+          <ProviderBadge r={r} />
           <TitleMeta r={r} noRepo={groupBy.value === 'repo' && !sort.value} />
         </div>
         {sub && <div class={`sub-line${sub.waiting ? ' waiting' : ''}`}>{sub.text}</div>}
@@ -341,8 +353,8 @@ const COLUMNS: Column[] = [
     cell: (r) => {
       const others = r.models.filter((m) => m !== r.model)
       return (
-        <span title={[r.model, others.length ? `Also used: ${others.map(shortModel).join(', ')}` : ''].filter(Boolean).join('\n')}>
-          <ModelName model={r.model} />
+        <span title={[r.model && modelTitle(r.model, r.provider), others.length ? `Also used: ${others.map((m) => shortModel(m, r.provider)).join(', ')}` : ''].filter(Boolean).join('\n')}>
+          <ModelName model={r.model} provider={r.provider} />
           {others.length > 0 && <span class="faint"> +{others.length}</span>}
         </span>
       )

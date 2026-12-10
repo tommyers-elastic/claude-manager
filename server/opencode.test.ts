@@ -290,6 +290,7 @@ test('store: opencode cost is used as given, context limit from the model list, 
   assert.equal(u.total.usd, 2)
   assert.equal(u.total.unpricedTokens, 0)
   assert.equal(u.byModel[0].model, 'opencode/x')
+  assert.deepEqual(u.byProvider.map((p) => [p.provider, p.usd, p.sessions]), [['opencode', 2, 1]])
   // Pinning stores archived as unset (0): opencode's archive still applies.
   store.setUserMeta({ session_id: id, pinned: 1, archived: 0, label: null, notes: null })
   store.flush()

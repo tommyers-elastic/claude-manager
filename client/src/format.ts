@@ -1,4 +1,4 @@
-import type { Cost, DerivedStatus, SessionRow, TokenTotals } from '../../shared/types.ts'
+import type { Cost, DerivedStatus, ProviderId, SessionRow, TokenTotals } from '../../shared/types.ts'
 
 export function relTime(iso: string | null, now: number): string {
   if (!iso) return '—'
@@ -96,19 +96,54 @@ export function costTitle(c: Cost): string {
 
 export type ModelFamily = 'opus' | 'sonnet' | 'haiku' | 'fable' | 'other'
 
-/** claude-opus-5-5 -> opus; drives the badge colour. */
-export function modelFamily(m: string | null): ModelFamily {
-  const f = m ? /^claude-([a-z]+)/.exec(m)?.[1] : null
+/**
+ * opencode ids are `providerID/modelID`, where the model id may itself hold
+ * slashes (openrouter/anthropic/claude-sonnet-4.5): the provider is the first
+ * segment and the model name the last. Other tools' ids are used whole (a
+ * Claude row may carry a Vertex resource path or an ARN).
+ */
+export function splitModel(m: string, provider?: ProviderId): { provider: string | null; id: string } {
+  if (provider !== 'opencode') return { provider: null, id: m }
+  const parts = m.split('/').filter(Boolean)
+  return parts.length > 1 ? { provider: parts[0], id: parts[parts.length - 1] } : { provider: null, id: m }
+}
+
+/** claude-opus-5-5 (or opencode's anthropic/claude-opus-5-5) -> opus; drives the badge colour. */
+export function modelFamily(m: string | null, provider?: ProviderId): ModelFamily {
+  const f = m ? /^claude-([a-z]+)/.exec(splitModel(m, provider).id)?.[1] : null
   return f === 'opus' || f === 'sonnet' || f === 'haiku' || f === 'fable' ? f : 'other'
 }
 
-/** claude-opus-5-5 -> Opus 5.5 */
-export function shortModel(m: string | null): string {
+/**
+ * claude-opus-5-5 -> Opus 5.5; opencode's openai/gpt-5.2-codex -> gpt-5.2-codex
+ * (modelTitle carries the provider). A trailing date is not a minor version.
+ */
+export function shortModel(m: string | null, provider?: ProviderId): string {
   if (!m) return '—'
-  const match = /^claude-([a-z]+)-(\d+)(?:-(\d+))?/.exec(m)
-  if (!match) return m
+  const id = splitModel(m, provider).id
+  const match = /^claude-([a-z]+)-(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(id)
+  if (!match) return id
   const family = match[1][0].toUpperCase() + match[1].slice(1)
-  return `${family} ${match[2]}${match[3] ? '.' + match[3] : ''}${m.includes('[1m]') ? ' 1M' : ''}`
+  return `${family} ${match[2]}${match[3] ? '.' + match[3] : ''}${id.includes('[1m]') ? ' 1M' : ''}`
+}
+
+/** Tooltip for a model: the full id, plus the provider for opencode's `providerID/modelID`. */
+export function modelTitle(m: string, provider?: ProviderId): string {
+  const p = splitModel(m, provider).provider
+  return p ? `${m}\nProvider: ${p}` : m
+}
+
+/** Whether a search-box query has a term matched against transcript text, not only filters like dir: (mirrors server/search.ts parseQuery). */
+export function hasFullTextTerm(q: string): boolean {
+  const re = /(\w+):("([^"]*)"|\S+)|"([^"]*)"|(\S+)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(q))) {
+    const [, key, , , phrase, word] = m
+    if (key) {
+      if (!['dir', 'branch', 'model', 'status', 'after', 'role'].includes(key.toLowerCase())) return true
+    } else if (phrase !== undefined ? phrase.trim() : word) return true
+  }
+  return false
 }
 
 export function shortPath(p: string | null, home: string | null): string {
@@ -125,6 +160,8 @@ export function guessHome(rows: SessionRow[]): string | null {
   }
   return null
 }
+
+export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: 'Claude Code', opencode: 'opencode' }
 
 export const STATUS_LABEL: Record<DerivedStatus, string> = {
   needs_you: 'Needs you',

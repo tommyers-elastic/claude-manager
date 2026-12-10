@@ -4,7 +4,7 @@
 
 <h1 align="center">Claude Manager</h1>
 
-A local dashboard for every Claude Code session on your machine: what's running, what's waiting on you, what it's costing, and how full each context window is. Pick any session back up with one click.
+A local dashboard for every Claude Code session on your machine: what's running, what's waiting on you, what it's costing, and how full each context window is. Pick any session back up with one click. [opencode](https://opencode.ai) sessions show up too, in the same list.
 
 ![Sessions grouped by what needs attention](docs/screenshots/list.png)
 
@@ -43,13 +43,18 @@ A local dashboard for every Claude Code session on your machine: what's running,
 **Notifications**
 - Optional browser notifications when a session needs you or its context passes a threshold.
 
+**opencode**
+- opencode sessions sit in the same list with a small `opencode` tag, and a Tool filter appears once you have both kinds.
+- What works: live status (including **Needs you** for permission prompts and questions), cost, tokens and context gauge, child sessions as subagents, Resume, and the Usage view. Cost is opencode's own per-request figure, not an estimate.
+- What doesn't yet: Fork, Focus, the transcript in the flyout (Activity, Reveal transcript, Markdown export) and full-text search. The search box still filters opencode sessions by title, summary, first prompt, directory, branch and id, and a search with only `dir:`, `branch:` or `model:` filters lists them too.
+
 Light and dark themes follow your system.
 
 ## Requirements
 
 - **macOS only.** Resume, Fork and Focus drive iTerm2 or Terminal.app through AppleScript. Other platforms aren't supported.
 - Node 22.18+
-- The `claude` CLI on your `PATH`
+- The `claude` CLI on your `PATH` for Claude Code sessions, and/or [opencode](https://opencode.ai) for opencode sessions (its background service for live status)
 - Optional: the `gh` CLI, signed in, for richer PR details
 
 ## Run

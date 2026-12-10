@@ -130,6 +130,7 @@ function exportRecord(r: SessionRow) {
     costKind: r.cost.source,
     pinned: r.pinned,
     archived: r.archived,
+    provider: r.provider,
   }
 }
 

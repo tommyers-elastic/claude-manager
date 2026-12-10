@@ -577,15 +577,18 @@ export class Store {
     }
     const total = { ...bucket(), sessions: 0 }
     const byDay = new Map(dayList.map((d) => [d, { ...bucket(), day: d }]))
-    const byModel = new Map<string, UsageBucket & { model: string }>()
+    const byModel = new Map<string, UsageBucket & { model: string; provider: ProviderId }>()
     const byProject = new Map<string, UsageBucket & { cwd: string | null; sessions: number }>()
     const perSession: (UsageBucket & { sessionId: string; label: string; cwd: string | null })[] = []
+    const byProvider = new Map<ProviderId, UsageBucket & { provider: ProviderId; sessions: number }>()
 
     for (const [id, s] of this.sessions) {
       const row = this.rows.get(id)
       if (!row) continue
       const mine = { ...bucket(), sessionId: id, label: row.userLabel ?? row.label, cwd: row.cwd }
       const projKey = row.cwd ?? ''
+      let pv = byProvider.get(row.provider)
+      if (!pv) byProvider.set(row.provider, (pv = { ...bucket(), provider: row.provider, sessions: 0 }))
       let dailies = [s.acc?.daily, ...[...s.subs.values()].map((x) => x.acc.daily)]
       scale = 1
       given = s.acc?.provided?.costDaily ?? null
@@ -610,12 +613,14 @@ export class Store {
             add(byDay.get(d)!, model, t)
             add(total, model, t)
             add(mine, model, t)
-            let m = byModel.get(model)
-            if (!m) byModel.set(model, (m = { ...bucket(), model }))
+            const mk = `${row.provider}\0${model}`
+            let m = byModel.get(mk)
+            if (!m) byModel.set(mk, (m = { ...bucket(), model, provider: row.provider }))
             add(m, model, t)
             let pr = byProject.get(projKey)
             if (!pr) byProject.set(projKey, (pr = { ...bucket(), cwd: row.cwd, sessions: 0 }))
             add(pr, model, t)
+            add(pv, model, t)
           }
         }
       }
@@ -623,6 +628,7 @@ export class Store {
         perSession.push(mine)
         total.sessions++
         byProject.get(projKey)!.sessions++
+        pv.sessions++
       }
     }
     const heavier = (a: UsageBucket, b: UsageBucket) => (b.usd ?? -1) - (a.usd ?? -1) || b.tokens - a.tokens
@@ -634,6 +640,7 @@ export class Store {
       byModel: [...byModel.values()].sort((a, b) => b.tokens - a.tokens),
       byProject: [...byProject.values()].sort(heavier),
       heaviest: perSession.sort(heavier).slice(0, 15),
+      byProvider: [...byProvider.values()].filter((p) => p.tokens > 0).sort((a, b) => b.tokens - a.tokens),
       oldestTranscriptAt: this.fullMeta().oldestTranscriptAt,
     }
   }
